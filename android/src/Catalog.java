@@ -11,6 +11,12 @@ class Catalog {
     // executors stay available while the listener changes the mix.
     static final java.util.concurrent.ExecutorService stationsIO=java.util.concurrent.Executors.newFixedThreadPool(3);
     static List<Song> request(String query,Song seed)throws Exception{
+        String region=Locale.getDefault().getCountry();
+        // It refuses the whole question when it doesn't know the country, as with China.
+        List<Song> found=request(query,seed,region.length()==2?region:"IT");
+        return found==null?request(query,seed,"US"):found;
+    }
+    static List<Song> request(String query,Song seed,String country)throws Exception{
         String origin="https://music.youtube.com",version="1.20260707.12.00";
         HttpURLConnection h=(HttpURLConnection)new URL(origin+"/youtubei/v1/"+(seed==null?"search":"next")+"?prettyPrint=false").openConnection();
         h.setConnectTimeout(9000);h.setReadTimeout(14000);h.setRequestMethod("POST");
@@ -18,9 +24,9 @@ class Catalog {
         h.setRequestProperty("Origin",origin);h.setRequestProperty("X-Youtube-Client-Name","67");h.setRequestProperty("X-Youtube-Client-Version",version);
         JSONObject data=seed==null?Store.obj("query",query,"params","EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"):
             Store.obj("videoId",seed.video,"playlistId","RDAMVM"+seed.video,"isAudioOnly",true);
-        String region=Locale.getDefault().getCountry();
-        Store.put(data,"context",Store.obj("client",Store.obj("clientName","WEB_REMIX","clientVersion",version,"hl","en","gl",region.length()==2?region:"IT","platform","DESKTOP")));
+        Store.put(data,"context",Store.obj("client",Store.obj("clientName","WEB_REMIX","clientVersion",version,"hl","en","gl",country,"platform","DESKTOP")));
         Store.send(h,data);
+        if(h.getResponseCode()==400&&!country.equals("US"))return null;
         List<Song> out=new ArrayList<>();
         visit(new JSONObject(Store.text(h.getInputStream())),out,seed);return out;
     }

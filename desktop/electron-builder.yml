@@ -11,6 +11,8 @@ extraResources:
   - { from: node_modules/@fontsource-variable/inter/LICENSE, to: licences/Inter.txt }
   - { from: node_modules/@fontsource/open-runde/LICENSE, to: licences/Open-Runde.txt }
 electronLanguages: [en-US]
+# Newer than the default. The older AppImage needs FUSE 2, which Ubuntu no longer brings along.
+toolsets: { appimage: 1.0.3 }
 electronFuses:
   runAsNode: false
   enableNodeOptionsEnvironmentVariable: false

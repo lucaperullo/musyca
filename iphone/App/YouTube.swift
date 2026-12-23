@@ -25,6 +25,16 @@ enum Catalog {
   }()
 
   private static func catalog(_ path: String, fields: Object) async throws -> Any {
+    // It refuses the whole question when it doesn't know the country, as with China.
+    let country = Locale.current.region?.identifier ?? "IT"
+    if let answer = try await catalog(path, fields: fields, country: country) { return answer }
+    guard country != "US", let answer = try await catalog(path, fields: fields, country: "US")
+    else { throw HomeError("Music catalogue unavailable.") }
+    return answer
+  }
+
+  /// Nothing when the question itself was refused.
+  private static func catalog(_ path: String, fields: Object, country: String) async throws -> Any? {
     let version = "1.20260707.12.00"
     let origin = "https://music.youtube.com"
     var req = URLRequest(
@@ -41,15 +51,15 @@ enum Catalog {
     let client = [
       "clientName": "WEB_REMIX", "clientVersion": version, "platform": "DESKTOP",
       "hl": Locale.current.language.languageCode?.identifier ?? "en",
-      "gl": Locale.current.region?.identifier ?? "IT",
+      "gl": country,
     ]
     var data = fields
     data["context"] = ["client": client]
     req.httpBody = try JSONSerialization.data(withJSONObject: data)
     let (body, response) = try await guest.data(for: req)
-    guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-      throw HomeError("Music catalogue unavailable.")
-    }
+    let status = (response as? HTTPURLResponse)?.statusCode
+    if status == 400 { return nil }
+    guard status == 200 else { throw HomeError("Music catalogue unavailable.") }
     return try JSONSerialization.jsonObject(with: body)
   }
 

@@ -7,9 +7,27 @@ const ORIGIN = "https://music.youtube.com";
 const AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 const VIDEO = /^[A-Za-z0-9_-]{11}$/;
 
+/** The language and country to ask in, then what to fall back to. The catalogue refuses the whole
+ * question when it doesn't know one of them, as with "zh-Hans-CN", "es-419" or the "C" of a bare Linux. */
+function places(locale) {
+  let known = {};
+  try { known = new Intl.Locale(locale); } catch { /* not a language */ }
+  const language = known.language ?? "en", country = /^[A-Z]{2}$/.test(known.region ?? "") ? known.region : "US";
+  return [[language, country], [language, "US"], ["en", "US"]].filter(([hl, gl], i, all) => i === all.findIndex((it) => it[0] === hl && it[1] === gl));
+}
+
 async function catalog(path, fields, locale) {
-  const [hl, gl] = locale.split("-");
-  const answer = await fetch(`${ORIGIN}/youtubei/v1/${path}?prettyPrint=false`, {
+  let answer;
+  for (const place of places(locale)) {
+    answer = await ask(path, fields, place);
+    if (answer.status !== 400) break;
+  }
+  if (!answer.ok) throw new Error("Music catalogue unavailable.");
+  return answer.json();
+}
+
+function ask(path, fields, [hl, gl]) {
+  return fetch(`${ORIGIN}/youtubei/v1/${path}?prettyPrint=false`, {
     method: "POST",
     credentials: "omit",
     signal: AbortSignal.timeout(15_000),
@@ -19,11 +37,9 @@ async function catalog(path, fields, locale) {
     },
     body: JSON.stringify({
       ...fields,
-      context: { client: { clientName: "WEB_REMIX", clientVersion: VERSION, platform: "DESKTOP", hl: hl || "en", gl: gl || "US" } },
+      context: { client: { clientName: "WEB_REMIX", clientVersion: VERSION, platform: "DESKTOP", hl, gl } },
     }),
   });
-  if (!answer.ok) throw new Error("Music catalogue unavailable.");
-  return answer.json();
 }
 
 /** Every renderer called `name` in the answer, in order. */
