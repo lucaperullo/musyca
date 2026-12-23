@@ -5,7 +5,7 @@
 #   SIGN    the name of a "Developer ID Application" certificate. Without one the app is signed for
 #           nobody, and macOS asks people to allow it in System Settings.
 #   NOTARY  a keychain profile made with `xcrun notarytool store-credentials`. With it Apple checks the
-#           image, and it opens without a question.
+#           app and the image, and macOS doesn't stop them.
 set -euo pipefail
 cd "$(dirname "$0")"
 b="${BUILD_DIR:-$PWD/build}"
@@ -29,6 +29,15 @@ stamp=(); [ "$sign" = - ] || stamp=(--timestamp)
 codesign --force --options runtime ${stamp[@]+"${stamp[@]}"} --entitlements mac/Musyca.entitlements --sign "$sign" "$app"
 codesign --verify --strict "$app"
 
+approve() { xcrun notarytool submit "$1" --keychain-profile "$NOTARY" ${NOTARY_KEYCHAIN:+--keychain "$NOTARY_KEYCHAIN"} --wait; }
+# The app carries its own approval, so it also opens for the first time without internet.
+if [ -n "${NOTARY:-}" ]; then
+  ditto -c -k --keepParent "$app" "$b/app.zip"
+  approve "$b/app.zip"
+  rm "$b/app.zip"
+  xcrun stapler staple "$app"
+fi
+
 # The window of the image: its picture, and where the icons lie
 cp mac/background.tiff "$disk/.background/"
 cp mac/DS_Store "$disk/.DS_Store"
@@ -37,7 +46,7 @@ hdiutil create -quiet -volname Musyca -srcfolder "$disk" -fs HFS+ -format ULFO "
 rm -rf "$disk"
 [ "$sign" = - ] || codesign --timestamp --sign "$sign" "$b/Musyca-mac.dmg"
 if [ -n "${NOTARY:-}" ]; then
-  xcrun notarytool submit "$b/Musyca-mac.dmg" --keychain-profile "$NOTARY" ${NOTARY_KEYCHAIN:+--keychain "$NOTARY_KEYCHAIN"} --wait
+  approve "$b/Musyca-mac.dmg"
   xcrun stapler staple "$b/Musyca-mac.dmg"
 fi
 ls -l "$b/Musyca-mac.dmg"

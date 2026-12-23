@@ -7,9 +7,9 @@ You need a Mac with Apple silicon and macOS 26.1 or later.
 
 ## If macOS doesn't open it
 
-Apple checks apps that developers send in before a release. A build that wasn't sent in is stopped the
-first time, with a message that Apple could not check it for malware. If you downloaded it from this
-project's releases and its checksum is right, you can allow it:
+Apple has scanned the Mac app in this project's releases for malware, so macOS only asks whether you want
+to open something from the internet. If it says that Apple could not check Musyca, you have a build from
+somewhere else, or one you made yourself. Allow it only if you trust where it comes from:
 
 1. Close the message with **Done**.
 2. Open **System Settings → Privacy & Security** and scroll down to the line about Musyca.
