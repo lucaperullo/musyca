@@ -1,0 +1,35 @@
+# Musyca's playback engine: YMusic's crates, and the two ways Musyca talks to them.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "fs", "io-util"] }
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip", "stream", "charset", "system-proxy"] }
+bytes = "1"
+futures = "0.3"
+url = "2"
+rusqlite = { version = "0.41", features = ["bundled"] }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
+
+# Linked into the phone apps by another compiler, which needs plain objects.
+[profile.phone]
+inherits = "release"
+opt-level = 1
+lto = "off"
+strip = "debuginfo"

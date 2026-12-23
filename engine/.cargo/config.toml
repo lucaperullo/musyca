@@ -1,0 +1,4 @@
+[env]
+# This folder, which holds the C sources, and the FFmpeg that build.sh makes.
+YMUSIC_V4_DIR = { value = ".", relative = true, force = false }
+FFMPEG_BUILD_DIR = { value = "work/ffmpeg", relative = true, force = false }

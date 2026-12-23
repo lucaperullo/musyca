@@ -1,0 +1,9 @@
+.home-music/
+__pycache__/
+*.pyc
+*.pem
+*.cer
+config.json
+*.keystore
+*.p12
+*.password

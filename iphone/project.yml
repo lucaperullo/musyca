@@ -1,0 +1,48 @@
+name: Musyca
+options:
+  deploymentTarget:
+    iOS: "26.1"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: 1.0.0
+    CURRENT_PROJECT_VERSION: 1
+targets:
+  Musyca:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.lucaperullo.musyca
+        SWIFT_OBJC_BRIDGING_HEADER: ../engine/crates/musyca-phone/engine.h
+        LIBRARY_SEARCH_PATHS: "$(inherited) $(PROJECT_DIR)/lib/$(PLATFORM_NAME)"
+        OTHER_LDFLAGS: "$(inherited) -lmusyca_phone -framework VideoToolbox -framework AudioToolbox -framework CoreVideo -framework Security -framework CoreMedia -framework SystemConfiguration -framework AVFoundation -framework CoreAudio -framework QuartzCore -framework Network -lz -lbz2 -liconv -lc++"
+        SUPPORTS_MACCATALYST: YES
+        "ARCHS[sdk=macosx*]": arm64
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": mac/Musyca.entitlements
+        "ENABLE_HARDENED_RUNTIME[sdk=macosx*]": YES
+        TARGETED_DEVICE_FAMILY: "1"
+        "TARGETED_DEVICE_FAMILY[sdk=macosx*]": "6"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleDisplayName: Musyca
+        LSApplicationCategoryType: public.app-category.music
+        CADisableMinimumFrameDurationOnPhone: true
+        UILaunchScreen:
+          UIColorName: LaunchField
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UIBackgroundModes: [audio]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSLocalNetworkUsageDescription: Only used when you pair a music server at home.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UISupportsDocumentBrowser: false
+        LSSupportsOpeningDocumentsInPlace: true

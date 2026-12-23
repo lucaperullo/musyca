@@ -1,0 +1,109 @@
+// Coordinates are in points. Source is a GPU display list with the scene and ink stacked.
+uniform shader src;
+uniform shader field;
+uniform float dp;
+uniform float2 center;
+uniform float2 extent;
+uniform float strength;
+uniform float isTab;
+uniform float inkOffset;
+const float3 LUMA = float3(0.299,0.587,0.114);
+
+float pill(float2 q,float2 box){
+    float2 r=float2(min(box.y*1.06,box.x),box.y);
+    float2 k=abs(q)-box+r;
+    if(k.x<=0.0)return abs(q.y)-box.y;
+    k=max(k/r,0.0);
+    float2 m=pow(k,float2(1.1));
+    float f=pow(max(dot(m,k),0.000001),1.0/2.1);
+    return (f-1.0)*pow(f,1.1)/max(0.0001,length(m/r));
+}
+float4 rim(float d,float row){
+    return field.eval(float2(clamp(d*10.0,0.0,200.0)+0.5,751.5+row));
+}
+float2 refractAt(float2 q) {
+    float scale=extent.y/mix(19.2,37.5,isTab);
+    float2 a=abs(q)/scale;
+    float flatWidth=max((extent.x-extent.y)/scale,0.001);
+    float cap=max(a.x-flatWidth,0.0);
+    float depth=max(0.1,extent.y/scale-length(float2(cap,a.y)));
+    float u=cap>0.0?1.0+atan(cap,max(a.y,0.0001))/1.5708:a.x/flatWidth;
+    float4 slopes=field.eval(float2(min(200.0,100.0*u),min(750.0,depth*20.0))+0.5);
+    return mix(slopes.zw,slopes.xy,isTab)*sign(q)*scale;
+}
+float3 sampleScene(float2 p){return src.eval(p*dp+center).rgb;}
+half4 main(float2 pixel){
+    if(pixel.y>=inkOffset)return half4(0.0);
+    float2 q=(pixel-center)/dp;
+    float depth=-pill(q,extent);
+    float mask=smoothstep(-0.55,0.55,depth*dp);
+    float tabShadow=pill(q-float2(0,7.3),extent-float2(2.75,2.37));
+    float knobShadow=pill(q-float2(0,7.4),extent-float2(2.85,2.2));
+    float shadow=mix(0.202*exp(-knobShadow*knobShadow/24.5),0.057*exp(-tabShadow*tabShadow/29.0),isTab);
+    if(mask<=0.0)return half4(0,0,0,shadow*strength);
+
+    float r=min(extent.x,extent.y);
+    float2 normal=q-clamp(q,r-extent,extent-r);
+    float2 n=normal/max(length(normal),0.0001);
+    float d=depth*max(19.4/r,1.0);
+    float row=step(0.0,n.y);
+    float4 face=rim(d,row);
+    float4 cap=rim(d+0.6,2.0);
+    cap.x=rim(d,2.0).x;
+    float4 tone=mix(face,cap,n.x*n.x*smoothstep(0.0,0.6*r,abs(normal.x)));
+    float4 mid=rim(max(r,19.4),1.0);
+    float inner=smoothstep(1.4,2.6,depth);
+    tone.z*=mix(1.0,min(mid.w/max(tone.w,0.01),1.25),inner);
+    tone.w=mix(tone.w,mid.w,inner);
+    float black=max(tone.y-mid.y*isTab,0.0);
+    float grey=tone.z-(mid.z-0.5)*isTab;
+    float white=tone.w-(mid.w-1.0)*isTab;
+    float2 shift=refractAt(q)*strength;
+    float2 split=shift*mix(0.04,0.14,isTab);
+    float3 seen=float3(sampleScene(q+shift+split).r,sampleScene(q+shift).g,sampleScene(q+shift-split).b);
+    if(isTab>0.5){
+        // The input already contains the held bar. Apply its clear white film once.
+        float body=1.0-smoothstep(32.4,33.2,abs(q.y+shift.y));
+        seen=mix(seen,float3(1),.10*body);
+        float2 band=q*(37.25/extent.y);
+        if(band.y>0.0)band=-band;
+        band.x=sign(band.x)*max(abs(band.x)-max(extent.x*37.25/extent.y-58.35,0.0),0.0);
+        float blend=(1.0-smoothstep(-26.0,-24.0,band.y))*(1.0-smoothstep(43.0,46.0,abs(band.x)));
+        if(blend>0.0){
+            float3 weights=field.eval(float2(100.5+band.x*2.0,754.5+clamp((band.y+39.0)*5.0,0.0,80.0))).rgb;
+            float mean=dot(weights,float3(0.333));
+            weights=clamp(mean+(weights-mean)*(1.0+.45*smoothstep(24.0,34.0,abs(band.x))),0.0,1.0);
+            float3 page=sampleScene(float2(q.x+shift.x,sign(q.y)*max(34.4,abs(q.y+shift.y))));
+            float3 lit=sampleScene(float2(q.x+shift.x,clamp(q.y+shift.y,-21.7,21.7)));
+            lit=mix(lit,float3(1),.1);
+            seen=mix(seen,mix(page,lit,weights),blend);
+        }
+        float side=n.x*n.x;
+        float diag=4.0*side*n.y*n.y;
+        float3 delta=(float3(depth)-float3(1,2,4.2))/float3(.9,.7,1.1);
+        float3 arcs=exp(-delta*delta);
+        float2 hue=float2(9,4)*arcs.x*(side*side*side+diag*(n.y<0.0?1.0:.3));
+        hue.y-=25.0*arcs.y*side*side*side;
+        if(n.y>0.0)hue+=diag*arcs.y*(n.x<0.0?float2(15,-4):float2(-2,11));
+        hue+=diag*arcs.z*(n.y<0.0?(n.x<0.0?float2(-11,-3):float2(-1,-8)):(n.x<0.0?float2(2,-13):float2(-17,1)));
+        seen+=float3(hue.x,0,hue.y)*smoothstep(38.0,45.0,abs(band.x))/255.0;
+    }
+    float3 toned=black+seen*(4.0*grey-3.0*black-white)+seen*seen*(2.0*black+2.0*white-4.0*grey);
+    float lum=dot(toned,LUMA);
+    float shade=mix(.06*smoothstep(.1,.7,-q.y/extent.y),.055*smoothstep(.5,.75,-q.y/extent.y),isTab);
+    float3 col=clamp(lum+(toned-lum)*(1.0+1.5*black),0.0,1.0)*(1.0-max(shadow,shade)*inner);
+    if(isTab>0.5){
+        float2 under=q/(1.0+.16*strength);
+        float2 bend=-normal/max(length(normal),.35*r)*tone.x*min(r/19.4,1.0)*strength;
+        float3 colour=float3(0),alpha=float3(0),total=float3(0);
+        for(int i=0;i<7;++i){
+            float w=float(i)/6.0;
+            float3 weight=clamp(1.0-abs(float3(w)-float3(.12,.5,.88))*2.2,0.0,1.0);
+            float4 ink=src.eval((under+bend*(1.12-.24*w))*dp+center+float2(0,inkOffset));
+            colour+=ink.rgb*weight;alpha+=ink.a*weight;total+=weight;
+        }
+        col=col*(1.0-alpha/total)+colour/total;
+    }
+    float a=mask*strength;
+    return half4(clamp(col,0.0,1.0)*a,a);
+}

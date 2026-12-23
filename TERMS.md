@@ -1,76 +1,46 @@
-# YMusic Terms of Use & Privacy Policy
+# Musyca: terms and privacy
 
-_Last updated: October 19, 2026_
+_Last updated: December 22, 2026_
 
-## Terms of use
+## Terms
 
-**In short:** YMusic is free and open source. Use it fairly, and know that it comes with no guarantees.
-
-1. **Free and open source.** YMusic is free. Its code is released under the
-   [GNU GPL v3.0](LICENSE).
-2. **Not affiliated with YouTube or Google.** YMusic is an independent app. YouTube and Google are
-   trademarks of Google LLC.
-3. **Your responsibility.** You are responsible for how you use YMusic. That includes following the
-   laws of your country and respecting copyright and the rights of creators.
-4. **Downloads.** Only download content you have the right to keep, and only for your own personal
-   use.
-5. **Your Google account.** Signing in is optional. Keep your account safe, and only sign in on a
-   copy of YMusic from [ymusic.io](https://ymusic.io) or our
-   [GitHub Releases](https://github.com/ymusic-io/YMusicV4/releases). A modified copy could steal
-   your account.
-6. **No guarantees.** YMusic is provided "as is". Features may break or change at any time, for
-   example when YouTube changes, and we may stop the app or its online services.
-7. **Liability.** As far as the law allows, the YMusic developers are not responsible for any
-   damage or loss that comes from using the app, or for how anyone misuses it.
-8. **Privacy.** See the [Privacy](#privacy) section below for what we collect.
+1. **Free and open source.** Musyca costs nothing. Its code is under the [GNU GPL v3.0](LICENSE), and
+   you can read, change and share it under that licence.
+2. **Independent.** Musyca is not made, approved or supported by YouTube, Google or
+   [YMusic](https://github.com/ymusic-io/YMusicV4), whose playback engine it uses
+   ([details](NOTICE.md)). YouTube is a trademark of Google LLC.
+3. **YouTube has its own rules.** Musyca streams songs through its own player, not YouTube's.
+   [YouTube's Terms of Service](https://www.youtube.com/terms) restrict that. The licence of this code
+   gives you no rights to YouTube's service or to anyone's music. Read those terms and decide for
+   yourself.
+4. **Nothing from YouTube is saved as a file.** Musyca has no download button for it. The files you add
+   are your responsibility: add what you have the right to keep, follow the law where you live, and
+   respect the people who make the music.
+5. **No guarantees.** Musyca is provided as is. YouTube changes often, and playback can stop working at
+   any time.
+6. **Liability.** As far as the law allows, the people who make Musyca are not liable for damage or loss
+   from using it.
 
 ## Privacy
 
-**In short:** YMusic has no accounts and no ads, and we don't sell anything about you. Your music,
-history and settings stay on your device. The little we do collect is anonymous, and you can switch
-it off.
+Musyca has no accounts, no ads, no statistics and no crash reports. Nothing is sent to the people who
+make it, and it never asks you to sign in to YouTube.
 
-### What stays on your device
+**Stays on your device:** your files, playlists, favourites, history, settings, and what Discover learns
+from what you play and skip.
 
-- Your library, playlists, downloads, play history and settings.
-- Your YouTube sign-in. Sign-in happens on Google's own page. We never see your password, and your
-  login cookies are only used to talk to YouTube for you.
+**Leaves your device:**
 
-### What leaves your device
-
-| What | Why | Can I turn it off? |
+| What | Where it goes | How to avoid it |
 |---|---|---|
-| **Crash reports**: what went wrong, the app version and device model/OS, plus a random app ID. They may include the ID of the video that failed. They never include your account or your listening history. | To fix bugs | Yes: Settings → Privacy |
-| **Anonymous stats**, such as "the app was opened", with the same random app ID | To see how many people use the app | Yes: Settings → Privacy |
-| **Update and settings checks**: OS, app version and the random app ID | To offer updates and keep the app working | No |
-| **SponsorBlock lookups**: the video ID | To skip sponsored segments | Yes: Settings → Playback → SponsorBlock |
-| **Feedback you send**: your message, any files you attach, and your name and email if you give them | To answer you | Only sent when you press Send |
-| **Linking devices**: your sign-in, encrypted on your phone and passed to your computer through our server | To sign in on your computer | Only when you scan the QR code |
+| Searches, songs you play from Search or Discover, the songs Discover starts from, and their pictures | YouTube and Google, as a guest. They see your internet address, as with any website. [Google's privacy policy](https://policies.google.com/privacy) applies. | Play only your own files |
+| The title and artist of the song that is playing, to find its lyrics | [LRCLIB](https://lrclib.net) | None yet |
+| Your queue, favourites and playlists, if you pair a home server | The computer at home that you paired, and nobody else | Don't pair one |
 
-The random app ID is created by YMusic and is not linked to you, your device or your Google account.
-When you link devices, the key to unlock your sign-in is only in the QR code, so our server can't
-read it.
+Downloading Musyca from GitHub is covered by
+[GitHub's privacy statement](https://docs.github.com/privacy).
 
-### Who else is involved
+## Rights holders
 
-- **YouTube / Google**: YMusic plays content from YouTube, so YouTube sees those requests the same
-  way it would in a browser. [Google's Privacy Policy](https://policies.google.com/privacy) applies
-  to that.
-- **Sentry**: stores crash reports and feedback for us.
-
-We don't share your data with anyone else, and we never sell it.
-
-### Deleting your data
-
-Uninstalling YMusic deletes everything stored on your device. To remove crash reports or feedback
-you sent, contact us.
-
-## Changes
-
-If these terms or this policy change, we'll update this page and the date at the top. If you keep
-using YMusic after a change, you accept the new version.
-
-## Contact
-
-Open an issue at [github.com/ymusic-io/YMusicV4/issues](https://github.com/ymusic-io/YMusicV4/issues)
-or email `contact@ymusic.io`.
+Musyca hosts no music. If something in this project's own code or pages affects your rights, open an
+[issue](https://github.com/lucaperullo/musyca/issues) and it will be looked at.

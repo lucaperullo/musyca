@@ -1,0 +1,61 @@
+import AVFoundation
+import Foundation
+
+struct EngineEvent: Decodable, Sendable {
+  let state: String?
+  let playing: Bool?
+  let position: Double?
+  let duration: Double?
+  let code: String?
+  let message: String?
+  let samples: Int64?
+}
+
+@MainActor
+final class OnlineAudio {
+  private static weak var current: OnlineAudio?
+  private(set) var generation: UInt64 = 0
+  private var deadline: Task<Void, Never>?
+  private var onEvent: ((EngineEvent) -> Void)?
+
+  func load(_ video: Video, event: @escaping (EngineEvent) -> Void) {
+    Self.current = self
+    ym_open(URL.cachesDirectory.appendingPathComponent("YMusicV4").path) { token, value in
+      guard let value,
+        let result = try? JSONDecoder().decode(
+          EngineEvent.self, from: Data(String(cString: value).utf8))
+      else { return }
+      Task { @MainActor in
+        guard let owner = OnlineAudio.current, owner.generation == token else { return }
+        if result.state == "ready" || result.state == "error" || (result.position ?? 0) > 0 {
+          owner.deadline?.cancel()
+        }
+        owner.onEvent?(result)
+      }
+    }
+    generation &+= 1
+    onEvent = event
+    ym_load(generation, video.id)
+    deadline?.cancel()
+    deadline = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(55)) } catch { return }
+      guard let self else { return }
+      self.onEvent?(
+        EngineEvent(
+          state: "error", playing: false, position: nil, duration: nil, code: nil,
+          message: "Playback timed out. Check your connection and tap play to retry.", samples: nil)
+      )
+      self.stop()
+    }
+  }
+
+  func play() { ym_play(generation) }
+  func pause() { ym_pause(generation) }
+  func seek(_ value: Double) { ym_seek(generation, Int64(max(0, value) * 1000)) }
+  func stop() {
+    deadline?.cancel()
+    if onEvent != nil { ym_stop(generation) }
+    generation &+= 1
+    onEvent = nil
+  }
+}

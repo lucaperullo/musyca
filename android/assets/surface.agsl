@@ -1,0 +1,46 @@
+uniform shader page;
+uniform float dp;
+uniform float2 origin;
+uniform float width;
+uniform float height;
+uniform float navTop;
+uniform float held;
+const float3 LUMA = float3(.299,.587,.114);
+float3 readAt(float2 q){
+    return page.eval(q).rgb;
+}
+half4 main(float2 p){
+    float2 local=(p-origin)/dp;
+    bool nav=local.y>=navTop-3.5;
+    float radius=nav?.5*(height-navTop):.5*(navTop-7.0);
+    float2 q=local-float2(width*.5,(nav?navTop:0.0)+radius);
+    float lift=nav?held:0.0;
+    float2 halfExtent=float2(width*.5,radius)*(1.0+.056*lift);
+    radius=halfExtent.y;
+    float2 d=abs(q)-halfExtent+radius;
+    float2 wall=max(d,0.0);
+    float s=length(wall)+min(max(d.x,d.y),0.0)-radius;
+    if(s>1.0)return half4(0);
+    float2 norm=wall/max(length(wall),.0001);
+    float t=clamp(1.0+s/12.0,0.0,1.0);
+    // A circular bevel inverts the page at the rim. Use the same signed
+    // displacement at the end caps as on the straight part of the glass.
+    float2 uv=p+sign(q)*norm*t*t*20.0*dp;
+    float3 c=readAt(uv);
+    float3 farColour=readAt(uv+dp*float2(12.,2.))+readAt(uv+dp*float2(-12.,-2.))
+          +readAt(uv+dp*float2(3.,16.))+readAt(uv+dp*float2(-3.,-16.))
+          +readAt(uv+dp*float2(-16.,12.))+readAt(uv+dp*float2(16.,-12.));
+    c=mix(c,farColour/6.,.4);
+    float y=dot(c,LUMA);
+    float3 glass=clamp(.1255+y*(.9953-.3953*y)+c-y,0.0,1.0);
+
+    float lum=dot(glass,LUMA);
+    glass=mix(glass,lum+.05+(glass-lum)*1.12,lift);
+    float side=norm.x;
+    float edge=1.0-smoothstep(.15,.8,-s);
+    glass*=mix(1.0,mix(mix(.72,.60,side),1.0-.58*side*side,lift),edge);
+    glass+=lift*.13*(1.0-side*side)*(1.0-smoothstep(.3,1.0,abs(s+.6)));
+    glass+=0.02*(1.0-side)*(1.0-smoothstep(.2,1.1,abs(s+1.4)));
+    float a=1.0-smoothstep(-.6,.6,s*dp);
+    return half4(clamp(glass,0.0,1.0)*a,a);
+}

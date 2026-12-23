@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Musyca, a music player made of glass</title>
+<meta name="description" content="Your own music and YouTube Music in one player made of glass. Free and open source, for Mac, Windows, Linux, iPhone and Android.">
+<meta property="og:title" content="Musyca">
+<meta property="og:description" content="A free, open source music player made of glass.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://lucaperullo.github.io/musyca/">
+<meta property="og:image" content="https://lucaperullo.github.io/musyca/card.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://lucaperullo.github.io/musyca/">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="theme-color" content="#12050d">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/familjen-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script>if (!matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentElement.classList.add("live")</script>
+<script src="shape.js" defer></script>
+<script src="glass.js" defer></script>
+<script src="site.js" defer></script>
+</head>
+<body id="top">
+<a class="skip" href="#download">Skip to the downloads</a>
+
+<header class="bar">
+  <a class="brand" href="#top" aria-label="Musyca, to the top">Musyca</a>
+  <nav aria-label="This page">
+    <a href="#features">Features</a>
+    <a href="#know">Before you install</a>
+    <a href="https://github.com/lucaperullo/musyca">Source code</a>
+    <a class="button small" href="#download">Download</a>
+  </nav>
+</header>
+
+<main>
+  <!-- One shot: the logo in glass, through its last arch into the app, and then the app at work -->
+  <section class="show" aria-labelledby="title">
+    <div class="stage">
+      <div class="glow" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="screen">
+        <img src="shots/library.webp" width="2360" height="1560" alt="Musyca on a computer: playlists and songs on the left, the songs up next on the right, and the player underneath" decoding="async">
+        <iframe data-src="demo/demo.html" title="Musyca, the whole app, with songs made for this page" allow="autoplay" tabindex="-1"></iframe>
+        <button class="use" type="button"><span>Try it yourself</span></button>
+      </div>
+      <canvas class="pane" aria-hidden="true"></canvas>
+      <div class="front">
+        <h1 id="title">Music, made of glass</h1>
+        <p class="lead">Your own files and YouTube Music in one calm player. Free, open source and without ads.</p>
+        <p class="actions">
+          <a class="button" data-download href="#download">Download</a>
+          <a class="button quiet" href="#features">See how it works</a>
+        </p>
+        <p class="systems">For Mac, Windows, Linux, iPhone and Android</p>
+      </div>
+      <p class="caption">This is the real app, running in the page.</p>
+      <div class="column">
+        <h2 id="features">What it does</h2>
+        <ol>
+          <li data-step="search">
+            <h3><button type="button">Music without the video</button></h3>
+            <div><div><p>Search YouTube Music and play the song, only the song. There is no account to make and no picture to load.</p></div></div>
+          </li>
+          <li data-step="files">
+            <h3><button type="button">Your own files, too</button></h3>
+            <div><div><p>Add your albums and Musyca keeps a copy. They sit next to everything else and play without internet.</p></div></div>
+          </li>
+          <li data-step="lyrics">
+            <h3><button type="button">Lyrics that keep time</button></h3>
+            <div><div><p>Each line fills in as the song goes. Loop one until you know it, or bring your own lyrics file.</p></div></div>
+          </li>
+          <li data-step="discover">
+            <h3><button type="button">New songs that fit</button></h3>
+            <div><div><p>Discover asks YouTube Music for songs like the ones you love, and learns from the ones you skip.</p></div></div>
+          </li>
+          <li data-step="sleep">
+            <h3><button type="button">A timer for the night</button></h3>
+            <div><div><p>Set ten minutes, three hours or the end of the song. The music stops and you don’t have to.</p></div></div>
+          </li>
+          <li data-step="keys">
+            <h3><button type="button">Always at hand</button></h3>
+            <div><div><p>Your media keys and your lock screen control it. Close the window and the music plays on.</p>
+            <p class="keys"><button type="button" data-key="-1" aria-label="Previous song"><i class="sign back"></i></button><button type="button" data-key="0" aria-label="Play or pause"><i class="sign both"></i></button><button type="button" data-key="1" aria-label="Next song"><i class="sign on"></i></button></p></div></div>
+          </li>
+        </ol>
+      </div>
+      <button class="sound" type="button" aria-pressed="false" hidden><i aria-hidden="true"><b></b><b></b><b></b></i><span>Turn on the sound</span></button>
+    </div>
+  </section>
+
+  <section class="parts" id="glass" aria-labelledby="glass-title">
+    <div class="head">
+      <h2 id="glass-title">Glass that behaves like glass</h2>
+      <p>Every pane bends what lies behind it, the way a lens does. These are the app’s own parts at their real size, so press play and move about.</p>
+    </div>
+    <iframe data-src="demo/demo.html?parts" title="The parts of Musyca, working: tabs, lyrics, queue and player" allow="autoplay" loading="lazy"></iframe>
+  </section>
+
+  <section class="devices" aria-labelledby="devices-title">
+    <div class="head">
+      <h2 id="devices-title">One look on every device</h2>
+      <p>The same player on your desk and in your pocket. On Mac, iPhone and Android it is a native app, and on Windows and Linux it is the one you just saw.</p>
+    </div>
+    <div class="line-up">
+      <img class="computer" src="shots/mac.webp" width="1600" height="1000" alt="Musyca on a Mac" loading="lazy" decoding="async">
+      <img class="phone left" src="shots/phone-android.webp" width="600" height="1333" alt="The library on an Android phone" loading="lazy" decoding="async">
+      <img class="phone right" src="shots/phone-iphone.webp" width="600" height="1304" alt="The player on an iPhone" loading="lazy" decoding="async">
+    </div>
+  </section>
+
+  <section class="know" id="know" aria-labelledby="know-title">
+    <h2 id="know-title">Before you install</h2>
+    <div class="notes">
+      <div>
+        <h3>It isn’t YouTube’s app</h3>
+        <p>Musyca is independent. YouTube and Google did not make it and do not endorse it. It streams songs through its own player instead of YouTube’s, which <a href="https://www.youtube.com/terms">YouTube’s terms</a> restrict. Read them and decide for yourself. YouTube also changes often, so playback can break until an update.</p>
+      </div>
+      <div>
+        <h3>The music belongs to its makers</h3>
+        <p>An open source licence covers this code and nothing else. Songs from YouTube are streamed and never saved. The files you add stay yours, so add what you have the right to keep. If you love an artist, buy the record.</p>
+      </div>
+      <div>
+        <h3>It keeps to itself</h3>
+        <p>No Musyca account, no ads, no statistics, no crash reports. Your library and history stay on your device. YouTube sees what you search and play, and the songs Discover starts from. To find lyrics, Musyca sends a song’s title and artist to <a href="https://lrclib.net">LRCLIB</a>. <a href="https://github.com/lucaperullo/musyca/blob/main/TERMS.md">Terms and privacy</a></p>
+      </div>
+      <div>
+        <h3>It stands on open work</h3>
+        <p>The YouTube playback comes from <a href="https://github.com/ymusic-io/YMusicV4">YMusic V4</a>, whose authors shared it under the GNU GPL 3.0. Musyca is shared the same way. They are not involved in it, so please bring its problems <a href="https://github.com/lucaperullo/musyca/issues">here</a>. The glass on computers is <a href="https://github.com/lucaperullo/simple-liquid-glass">simple-liquid-glass</a>. <a href="https://github.com/lucaperullo/musyca/blob/main/NOTICE.md">Everything it uses</a></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="download" id="download" aria-labelledby="download-title">
+    <div class="head">
+      <h2 id="download-title">Get Musyca</h2>
+      <p>Free for good. No account, no ads.</p>
+      <p class="actions" data-own hidden><a class="button" href="#download"></a><span></span></p>
+    </div>
+    <ul class="systems-list">
+      <li data-os="mac">
+        <h3>Mac</h3>
+        <p>macOS 26.1 or later, Apple silicon</p>
+        <p class="files"><a href="https://github.com/lucaperullo/musyca/releases/latest/download/Musyca-mac.dmg" aria-label="Download for Mac">Download</a></p>
+      </li>
+      <li data-os="windows">
+        <h3>Windows</h3>
+        <p>Windows 10 or later</p>
+        <p class="files"><a href="https://github.com/lucaperullo/musyca/releases/latest/download/Musyca-windows-x64.exe" aria-label="Download for Windows">Download</a> <a href="https://github.com/lucaperullo/musyca/releases/latest/download/Musyca-windows-arm64.exe" aria-label="Download for Windows on ARM">For ARM</a></p>
+      </li>
+      <li data-os="linux">
+        <h3>Linux</h3>
+        <p>Ubuntu 22.04, Debian 12 or later</p>
+        <p class="files"><a href="https://github.com/lucaperullo/musyca/releases/latest/download/Musyca-linux-x64.AppImage" aria-label="Download for Linux">AppImage</a> <a href="https://github.com/lucaperullo/musyca/releases/latest/download/Musyca-linux-x64.deb" aria-label="Download for Linux as a .deb file">.deb</a> <a href="https://github.com/lucaperullo/musyca/releases/latest/download/Musyca-linux-arm64.AppImage" aria-label="Download for Linux on ARM">For ARM</a></p>
+      </li>
+      <li data-os="iphone">
+        <h3>iPhone</h3>
+        <p>iOS 26.1 or later. <a href="https://github.com/lucaperullo/musyca/blob/main/docs/iphone.md">How to install it</a></p>
+        <p class="files"><a href="https://github.com/lucaperullo/musyca/releases/latest/download/Musyca-iphone.ipa" aria-label="Download for iPhone">Download</a></p>
+      </li>
+      <li data-os="android">
+        <h3>Android</h3>
+        <p>Android 10 or later</p>
+        <p class="files"><a href="https://github.com/lucaperullo/musyca/releases/latest/download/Musyca-android.apk" aria-label="Download for Android">Download</a></p>
+      </li>
+    </ul>
+    <div class="small-print">
+      <p>The Windows installer isn’t signed yet, so Windows may warn you about it. A Mac may ask you to allow Musyca once. <a href="https://github.com/lucaperullo/musyca/blob/main/docs/mac.md">How to do that</a></p>
+      <p>It isn’t in the App Store or Google Play. On an iPhone you sign it with your own Apple ID, and with a free one you renew it every seven days.</p>
+      <p>Install it only from this project’s <a href="https://github.com/lucaperullo/musyca/releases">releases</a>. <a href="https://github.com/lucaperullo/musyca/releases/latest/download/SHA256SUMS">Check your file</a> against the published list.</p>
+    </div>
+  </section>
+
+  <section class="play" aria-labelledby="play">
+    <canvas class="strings" aria-hidden="true"></canvas>
+    <div class="play-words">
+      <h2 id="play">The logo is a groove. Play it.</h2>
+      <p>Run across the lines. <button class="link" type="button" data-sound aria-pressed="false">Turn the sound on</button></p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>Musyca is free software under the <a href="https://github.com/lucaperullo/musyca/blob/main/LICENSE">GNU GPL 3.0</a>. <a href="https://github.com/lucaperullo/musyca">Source code</a></p>
+  <p>YouTube is a trademark of Google LLC. The songs and records pictured here were made for this page. It sets no cookies and loads nothing from anyone else.</p>
+</footer>
+</body>
+</html>

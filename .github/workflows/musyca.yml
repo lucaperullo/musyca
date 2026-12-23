@@ -1,0 +1,179 @@
+name: musyca
+
+# Builds Musyca for Mac, Windows, Linux, iPhone and Android. Start it by hand under Actions. With the
+# name of a release, such as v1.0.1, it also drafts that release with every file the website links to.
+#
+# One secret is needed for a release: the Android signing key, as ANDROID_KEYSTORE (the .p12 in base64)
+# and ANDROID_KEYSTORE_PASSWORD. Its key is called "musyca". Without them the app gets a test key,
+# and a phone won't update from one test key to the next.
+#
+# Four more are optional and let the Mac app open without a question: MAC_CERTIFICATE, a "Developer ID
+# Application" certificate (.p12 in base64) with MAC_CERTIFICATE_PASSWORD, and NOTARY_APPLE_ID with
+# NOTARY_PASSWORD, an app-specific password. Without them the app is signed for nobody.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Draft a release with this name, such as v1.0.1. Leave it empty to only build.
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST: 1.99.1
+  NDK: 30.0.14904198
+
+jobs:
+  engine:
+    name: engine ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - { system: windows-x64, rust: x86_64-pc-windows-gnu, runner: ubuntu-24.04, out: engine/out }
+          - { system: windows-arm64, rust: aarch64-pc-windows-gnullvm, runner: ubuntu-24.04, out: engine/out }
+          - { system: linux-x64, rust: x86_64-unknown-linux-gnu, runner: ubuntu-24.04, out: engine/out }
+          - { system: linux-arm64, rust: aarch64-unknown-linux-gnu, runner: ubuntu-24.04, out: engine/out }
+          - { system: android-arm64, rust: aarch64-linux-android, runner: ubuntu-24.04, out: android/lib }
+          - { system: iphoneos, rust: aarch64-apple-ios, runner: macos-26, out: iphone/lib }
+          - { system: maccatalyst, rust: aarch64-apple-ios-macabi, runner: macos-26, out: iphone/lib }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install $RUST --profile minimal --target ${{ matrix.rust }}
+      - if: startsWith(matrix.system, 'windows') || startsWith(matrix.system, 'linux')
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install -q ziglang==0.17.1 cargo-zigbuild
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+      - if: matrix.system == 'android-arm64'
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            engine/work/src
+            engine/work/ffmpeg/out
+          key: ffmpeg-${{ matrix.system }}-${{ hashFiles('engine/build.sh') }}
+      - run: engine/build.sh ${{ matrix.system }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'engine-${{ matrix.system }}', path: '${{ matrix.out }}', if-no-files-found: error }
+
+  desktop:
+    name: ${{ matrix.system }}
+    needs: engine
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - { system: windows, runner: windows-latest }
+          - { system: linux, runner: ubuntu-24.04 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: 'engine-${{ matrix.system }}-*', path: engine/out, merge-multiple: true }
+      - if: matrix.system == 'linux' # artifacts lose the permission to run
+        run: chmod +x engine/out/*/musyca-core
+      - name: The engine starts on this system
+        shell: bash
+        run: |
+          program=$(ls engine/out/*-x64/musyca-core*)
+          echo '{"do":"volume","level":0}' | "$program" "$RUNNER_TEMP/engine"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: npm ci
+        working-directory: desktop
+      - run: npm run package -- ${{ matrix.system }}
+        working-directory: desktop
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'app-${{ matrix.system }}', path: 'desktop/out/Musyca-*-*.*', if-no-files-found: error }
+
+  android:
+    needs: engine
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: engine-android-arm64, path: android/lib }
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: 17 }
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.1.0" > /dev/null
+      - env:
+          KEY: ${{ secrets.ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          if [ -n "$KEY" ]; then
+            umask 077
+            echo "$KEY" | base64 -d > "$RUNNER_TEMP/key.p12"; printf %s "$PASSWORD" > "$RUNNER_TEMP/key.password"
+            export KEYSTORE="$RUNNER_TEMP/key.p12" KEYSTORE_PASSWORD_FILE="$RUNNER_TEMP/key.password"
+          elif [ -n "$RELEASE" ]; then echo "::error::A release needs the Android signing key"; exit 1; fi
+          android/build.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: app-android, path: android/build/Musyca-android.apk, if-no-files-found: error }
+
+  iphone:
+    needs: engine
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: engine-iphoneos, path: iphone/lib }
+      - run: command -v xcodegen || brew install xcodegen
+      - run: iphone/build.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: app-iphone, path: iphone/build/Musyca-iphone.ipa, if-no-files-found: error }
+
+  mac:
+    needs: engine
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: engine-maccatalyst, path: iphone/lib }
+      - run: command -v xcodegen || brew install xcodegen
+      - env:
+          CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+        run: |
+          if [ -n "$CERTIFICATE" ]; then
+            umask 077
+            chain="$RUNNER_TEMP/musyca.keychain-db"; key="$(uuidgen)"
+            echo "$CERTIFICATE" | base64 -d > "$RUNNER_TEMP/mac.p12"
+            security create-keychain -p "$key" "$chain"; security set-keychain-settings -t 3600 "$chain"; security unlock-keychain -p "$key" "$chain"
+            security import "$RUNNER_TEMP/mac.p12" -k "$chain" -P "$PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$key" "$chain" > /dev/null
+            security list-keychains -d user -s "$chain" login.keychain-db
+            export SIGN="Developer ID Application"
+            if [ -n "$APPLE_ID" ]; then
+              team="$(security find-certificate -c "$SIGN" -p "$chain" | openssl x509 -noout -subject -nameopt multiline | sed -n 's/.*organizationalUnitName *= //p')"
+              xcrun notarytool store-credentials musyca --apple-id "$APPLE_ID" --team-id "$team" --password "$APPLE_PASSWORD" --keychain "$chain"
+              export NOTARY=musyca NOTARY_KEYCHAIN="$chain"
+            fi
+          fi
+          iphone/build-mac.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: app-mac, path: iphone/build/Musyca-mac.dmg, if-no-files-found: error }
+
+  release:
+    if: inputs.release != ''
+    needs: [desktop, android, iphone, mac]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: 'app-*', path: files, merge-multiple: true }
+      - run: cd files && ls -l && sha256sum Musyca-* > SHA256SUMS
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: gh release create "$RELEASE" files/* --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "Musyca ${RELEASE#v}" --generate-notes

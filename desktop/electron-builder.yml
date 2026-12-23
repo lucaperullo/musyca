@@ -1,0 +1,41 @@
+appId: io.github.lucaperullo.musyca
+productName: Musyca
+copyright: Free software under the GNU GPL 3.0
+directories: { output: out, buildResources: build }
+files: [dist/**, electron/**, build/icon.png]
+extraResources:
+  - { from: "../engine/out/${os}-${arch}", to: core }
+  - { from: ../LICENSE, to: LICENSE.txt }
+  - { from: ../NOTICE.md, to: NOTICE.md }
+  - { from: ../engine/COPYING.LGPLv2.1, to: licences/FFmpeg.txt }
+  - { from: node_modules/@fontsource-variable/inter/LICENSE, to: licences/Inter.txt }
+  - { from: node_modules/@fontsource/open-runde/LICENSE, to: licences/Open-Runde.txt }
+electronLanguages: [en-US]
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  enableCookieEncryption: true
+win:
+  target: nsis
+  icon: build/icon.ico
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  buildUniversalInstaller: false
+  artifactName: Musyca-windows-${arch}.${ext}
+  shortcutName: Musyca
+  deleteAppDataOnUninstall: false
+linux:
+  target: [deb, AppImage]
+  icon: build/icons
+  category: AudioVideo
+  synopsis: A music player made of glass
+  executableName: musyca
+  artifactName: Musyca-linux-${arch}.${ext}
+  desktop: { entry: { GenericName: Music Player, Keywords: music;player;youtube;lyrics;, StartupWMClass: Musyca } }
+deb:
+  packageCategory: sound
+  depends: [libgtk-3-0, libnotify4, libnss3, libxss1, libxtst6, xdg-utils, libatspi2.0-0, libuuid1, libsecret-1-0, libpulse0]
