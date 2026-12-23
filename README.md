@@ -24,7 +24,7 @@ check it against `SHA256SUMS`. Musyca isn't in any app store.
 | System | File | Needs |
 |---|---|---|
 | Mac | `Musyca-mac.dmg` | Apple silicon, macOS 26.1 or later. [Installing it](docs/mac.md) |
-| Windows | `Musyca-windows-x64.exe`, or `-arm64` | Windows 10 or later. It isn't signed yet, so Windows may warn you |
+| Windows | `Musyca-windows-x64.exe`, or `-arm64` | Windows 10 or later. It isn't signed yet, so [Windows may warn you](docs/windows.md) |
 | Linux | `Musyca-linux-x64.deb` or `.AppImage`, or `-arm64` | Ubuntu 22.04, Debian 12 or later |
 | Android | `Musyca-android.apk` | Android 10 or later, 64-bit |
 | iPhone | `Musyca-iphone.ipa` | iOS 26.1 or later. [How to install it](docs/iphone.md) |

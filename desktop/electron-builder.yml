@@ -41,3 +41,5 @@ linux:
 deb:
   packageCategory: sound
   depends: [libgtk-3-0, libnotify4, libnss3, libxss1, libxtst6, xdg-utils, libatspi2.0-0, libuuid1, libsecret-1-0, libpulse0]
+  # The desktop's own window for choosing files. Without it, a double-click there chooses nothing.
+  recommends: [xdg-desktop-portal, xdg-desktop-portal-gtk | xdg-desktop-portal-backend, libayatana-appindicator3-1]

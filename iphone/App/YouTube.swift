@@ -250,7 +250,9 @@ struct MusicSearch: View {
         Button("Add to home queue", systemImage: "plus.circle") { library.addToRoom([song]) }
           .labelStyle(.iconOnly).font(.title3).foregroundStyle(.pink).frame(width: 42, height: 44)
       } else {
+        #if !targetEnvironment(macCatalyst)  // On a Mac the row itself shows it.
         Text(item.length).monospacedDigit().font(.caption).foregroundStyle(.secondary)
+        #endif
       }
       FavouriteButton(song, library: library)
     }.contextMenu {
