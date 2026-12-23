@@ -21,7 +21,7 @@ class Song {
     boolean fresh;
     String key,title,artist,ext,art="",video="",remote="",length="",reason="";
     double seconds;
-    boolean pending;
+    boolean pending,podcast;
     Song(String key,String title,String artist,String ext,double seconds){
         this.key=key;this.title=title;this.artist=artist;this.ext=ext;this.seconds=seconds;
     }
@@ -29,14 +29,17 @@ class Song {
         this(o.optString("key"),o.optString("title"),o.optString("artist"),o.optString("ext"),o.optDouble("seconds",0));
         remote=o.optString("remote");pending=o.optBoolean("pending");
         JSONObject v=o.optJSONObject("video");
-        if(v!=null){video=v.optString("id");art=v.optString("art");length=v.optString("length");}
+        if(v!=null){video=v.optString("id");art=v.optString("art");length=v.optString("length");podcast=v.optBoolean("podcast");}
         if(!key.matches("[A-Za-z0-9_-]{1,96}")||!ext.matches("[A-Za-z0-9]{1,12}")||
           (online()&&(!video.matches("[A-Za-z0-9_-]{11}")||!key.equals("yt-"+video))))throw new IllegalArgumentException("Invalid song");
     }
     boolean online(){return !video.isEmpty();}
+    /** Something Discover can learn from */
+    boolean music(){return online()&&!podcast;}
     JSONObject json(){
         JSONObject o=Store.obj("key",key,"title",title,"artist",artist,"seconds",seconds,"ext",ext);
         if(online())Store.put(o,"video",Store.obj("id",video,"title",title,"artist",artist,"art",art,"length",length));
+        if(podcast)Store.put(o.optJSONObject("video"),"podcast",true);
         if(!remote.isEmpty())Store.put(o,"remote",remote);
         if(pending)Store.put(o,"pending",true);
         return o;

@@ -21,7 +21,7 @@ struct MiniPlayer: View {
               }
             VStack(alignment: .leading, spacing: 2) {
               Text(song.title).font(.subheadline.weight(.semibold))
-              Text(song.artist).font(.caption).foregroundStyle(.secondary)
+              Text(library.byline(song)).font(.caption).foregroundStyle(.secondary)
             }.lineLimit(1).id(song.id).transition(.opacity)
             Spacer(minLength: 2)
           }.contentShape(.rect).animation(.easeOut(duration: 0.18), value: song.id)

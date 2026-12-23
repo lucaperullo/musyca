@@ -18,6 +18,7 @@ struct Track: Identifiable, Codable, Hashable {
       video: v)
   }
   var id: String { key }
+  var episode: Bool { video?.podcast == true }
   var name: String { original ?? "\(artist) - \(title).\(ext)" }
   static let directory = URL.applicationSupportDirectory.appendingPathComponent(
     "Music", isDirectory: true)
@@ -198,6 +199,10 @@ final class Library: ObservableObject {
   var cueTask: Task<Void, Never>?
   var cueKey: String?
   let player = Player()
+  /// Discover's feed. It outlives its page, so the music can go on while the page is away.
+  private(set) lazy var discovery = DiscoveryFeed(self)
+  /// The player asked for Settings at the TV section
+  @Published var choosingTV = false
   let api = HomeAPI.shared
   private var queue: [Track] = []
   private var lastSpeakerContact: TimeInterval = 0
@@ -238,8 +243,11 @@ final class Library: ObservableObject {
 
   init() {
     player.trackChanged = { [weak self] song, token in
-      self?.startAutomaticLyrics(song, token: token)
+      self?.lyrics(for: song, token: token)
     }
+    player.replaced = { [weak self] in self?.discovery.replaced() }
+    // After the change has settled: the feed may add to the queue.
+    player.moved = { [weak self] in Task { @MainActor in self?.discovery.top() } }
     player.pressed = { [weak self] key in Task { await self?.press(key) } }
     do {
       if let data = UserDefaults.standard.data(forKey: "listeningHistory"),
@@ -439,7 +447,36 @@ final class Library: ObservableObject {
     } catch { problem = error.localizedDescription }
   }
 
+  /// Episodes have none to look for.
+  private func lyrics(for song: Track?, token: UInt64) {
+    guard song?.episode == true else { return startAutomaticLyrics(song, token: token) }
+    startAutomaticLyrics(nil, token: 0)
+    words = nil
+    untimed = nil
+    lyricFailure = "Episodes have no lyrics"
+  }
+
+  func byline(_ song: Track) -> String {
+    guard remoteTrack == nil, player.current?.id == song.id else { return song.artist }
+    return player.advert ? "Advert on the TV" : player.waiting ? "Waiting for YouTube…" : song.artist
+  }
+
+  /// A TV and the home server don't both play: this device leaves "home" for the TV.
+  func connectTV(_ tv: TVDevice) async {
+    guard player.television?.id != tv.id else { return }
+    do {
+      try await player.connectTV(tv)
+      guard player.television?.id == tv.id else { return }
+      route = .phone
+      detachPlayer()
+      player.show(MusicNotice(title: "Connected", detail: "\(tv.name) plays the videos now", icon: "tv"))
+    } catch {
+      player.show(MusicNotice(title: "Couldn’t reach \(tv.name)", detail: error.localizedDescription, icon: MusicNotice.warning))
+    }
+  }
+
   func play(_ song: Track, list: [Track], offset: Double = 0) async {
+    if player.television != nil { return player.play(song, in: list) }
     guard !commandBusy else { return }
     commandBusy = true
     defer { commandBusy = false }
@@ -487,6 +524,7 @@ final class Library: ObservableObject {
 
   // Joining a room never sends a play, seek, clear or queue replacement.
   func select(_ output: Output) async {
+    player.leaveTV()
     route = output
     if output == .phone {
       joined = false
@@ -574,6 +612,7 @@ final class Library: ObservableObject {
       objectWillChange.send()
     }
     status = value
+    Task { @MainActor in discovery.top() }
     if queue.indices.contains(value.currentIndex) {
       let song = queue[value.currentIndex]
       if remoteTrack?.id != song.id {

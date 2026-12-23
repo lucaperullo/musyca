@@ -70,7 +70,7 @@ extension Library {
   }
 
   func updateCues(_ version: Int64) {
-    guard let song = remoteTrack, version > 0, version > sharedCueVersion, !readingCues else {
+    guard let song = remoteTrack, !song.episode, version > 0, version > sharedCueVersion, !readingCues else {
       return
     }
     readingCues = true
@@ -122,6 +122,13 @@ extension Library {
   func remoteLyrics(_ song: Track) {
     matchingTask?.cancel()
     matching = false
+    if song.episode {
+      words = nil
+      untimed = nil
+      fetchingLyrics = false
+      lyricFailure = "Episodes have no lyrics"
+      return
+    }
     lyricFailure = nil
     untimed = song.cachedText
     words = song.cachedSharedWords

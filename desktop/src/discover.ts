@@ -18,6 +18,7 @@ export const taste = {
   reset() { state = fresh(); store(); },
   prediction: (fields: string[]) => 1 / (1 + Math.exp(-fields.reduce((sum, field) => sum + (state.weights[field] ?? 0), 0))),
   learn(song: Track, signal: "like" | "more" | "skip" | "hide" | "finish") {
+    if (song.video?.podcast) return;
     const context = state.context[song.key];
     if (!context && (signal === "skip" || signal === "finish")) return;
     const fields = context ?? ["artist:" + normal(song.artist)];
@@ -54,7 +55,7 @@ const features = (song: Video, seed: Video, isNew: boolean) =>
 
 /** Up to six songs, each by another artist, whose radio starts the mix. */
 export function anchors(hearts: Video[], groups: Video[][], focus?: Video | null): Video[] {
-  const pool = [...new Map([...hearts, ...groups.flat()].map((song) => [song.id, song])).values()];
+  const pool = [...new Map([...hearts, ...groups.flat()].filter((song) => !song.podcast).map((song) => [song.id, song])).values()];
   const scored = pool.map((song) => [song, taste.seedScore(song) + Math.random()] as const).sort((a, b) => b[1] - a[1]).map(([song]) => song);
   const artists = new Set<string>(), chosen: Video[] = [];
   const add = (song?: Video | null) => {

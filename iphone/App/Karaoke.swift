@@ -192,7 +192,7 @@ struct NowPlaying: View {
         Text(track.title)
           .font(compactTitle(wide) ? .headline : .system(.title2, design: .rounded, weight: .bold))
           .minimumScaleFactor(0.82)
-        Text(track.artist).font(compactTitle(wide) ? .subheadline : .title3)
+        Text(library.byline(track)).font(compactTitle(wide) ? .subheadline : .title3)
           .foregroundStyle(.white.opacity(0.7))
       }.lineLimit(1).id(track.id).transition(.opacity)
         .layoutPriority(1)
@@ -333,7 +333,7 @@ struct NowPlaying: View {
                 ? "No timed lyrics found for this song."
                 : "No words detected in this recording.")
         } actions: {
-          Button("Import LRC file") { importLyrics = true }.buttonStyle(.bordered)
+          if !track.episode { Button("Import LRC file") { importLyrics = true }.buttonStyle(.bordered) }
         }
       }
     }
@@ -351,6 +351,16 @@ struct NowPlaying: View {
     }.buttonStyle(TouchFeedback(scale: 0.94))
   }
 
+  @ViewBuilder private var tvChoices: some View {
+    if let tv = player.television {
+      SwiftUI.Section(tv.name) {
+        Button("Disconnect", systemImage: "xmark.circle") { player.leaveTV() }
+      }
+    } else {
+      Button("Play on a TV…", systemImage: "tv") { library.choosingTV = true }
+    }
+  }
+
   private func outputs(_ track: Track) -> some View {
     HStack {
       outputButton(
@@ -362,12 +372,27 @@ struct NowPlaying: View {
       }.accessibilityLabel("Karaoke").accessibilityValue(karaoke ? "On" : "Off")
       Spacer()
       if track.video != nil && library.remoteTrack == nil {
-        AirPlay().frame(width: 58, height: 44).accessibilityLabel("AirPlay")
+        HStack(spacing: 2) {
+          if player.television == nil { AirPlay().frame(width: 58, height: 44).accessibilityLabel("AirPlay") }
+          Menu {
+            tvChoices
+          } label: {
+            if let tv = player.television {
+              Label(tv.name, systemImage: "tv.fill").font(.subheadline.weight(.medium)).lineLimit(1)
+                .foregroundStyle(.white).frame(minHeight: 44)
+            } else {
+              Image(systemName: "tv").font(.system(size: 19, weight: .medium)).frame(width: 48, height: 44)
+                .foregroundStyle(.white.opacity(0.76)).contentShape(.rect)
+            }
+          }.accessibilityLabel("Play on a TV")
+        }
       } else {
         Menu {
           ForEach(Output.allCases, id: \.self) { route in
             Button(route.rawValue) { Task { await library.select(route) } }
           }
+          Divider()
+          tvChoices
         } label: {
           Label(
             library.remoteTrack != nil ? Output.home.rawValue : Output.phone.rawValue,
@@ -389,7 +414,7 @@ struct NowPlaying: View {
   private func desktopPlayer(_ track: Track, size: CGSize) -> some View {
     let width = min(1170, size.width - 64)
     let column = min(505, width * 0.46)
-    let edge = min(column, max(120, size.height - (library.remoteTrack == nil ? 324 : 365) - (player.streamError == nil ? 0 : 20)))
+    let edge = min(column, max(120, size.height - (library.remoteTrack == nil ? 324 : 365) - (player.streamError == nil ? 0 : 36)))
     return VStack(spacing: 0) {
       HStack(spacing: 12) {
         Button { expanded = false } label: {
@@ -403,9 +428,11 @@ struct NowPlaying: View {
           ForEach(Output.allCases, id: \.self) { route in
             Button(route.rawValue) { Task { await library.select(route) } }
           }
+          Divider()
+          tvChoices
         } label: {
-          Label(library.remoteTrack == nil ? "This Mac" : "Home server",
-                systemImage: library.remoteTrack == nil ? Output.deviceIcon : "hifispeaker.2.fill")
+          Label(player.television?.name ?? (library.remoteTrack == nil ? "This Mac" : "Home server"),
+                systemImage: player.television != nil ? "tv.fill" : library.remoteTrack == nil ? Output.deviceIcon : "hifispeaker.2.fill")
             .font(.subheadline.weight(.medium))
             .padding(.horizontal, 15).frame(height: 37)
             .glassEffect(.regular.interactive(), in: .capsule)
@@ -420,7 +447,7 @@ struct NowPlaying: View {
           Spacer(minLength: 4)
           header(track, wide: true)
           if let failure = player.streamError, track.video != nil {
-            Text(failure).font(.footnote).lineLimit(1)
+            Text(failure).font(.footnote).lineLimit(2)
           }
           PlaybackRail(library: library, playing: expanded && library.playing,
                        buffering: library.buffering).id(track.id)

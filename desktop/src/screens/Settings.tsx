@@ -1,17 +1,19 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import shape from "../../../branding/shape.json";
 import { app, useApp, type Settings as Choices } from "../app";
 import { Icon, type IconName } from "../icons";
-import { countText } from "../model";
-import { Button, Cover, Glass, Segments, SheetFrame, Slider } from "../parts";
+import { countText, reason } from "../model";
+import { Button, Cover, Glass, Segments, SheetFrame, Slider, Spinner } from "../parts";
 
-type Section = "look" | "sound" | "home" | "library" | "keys" | "about";
+type Section = "look" | "sound" | "tv" | "home" | "library" | "keys" | "about";
 const sections: { id: Section; label: string; icon: IconName; colour: string }[] = [
   { id: "look", label: "Look", icon: "palette", colour: "#ff2d6b" }, { id: "sound", label: "Sound and lyrics", icon: "loud", colour: "#ff9500" },
-  { id: "home", label: "Home", icon: "speakers", colour: "#2fb6a8" }, { id: "library", label: "Library", icon: "disk", colour: "#0a84ff" },
+  { id: "tv", label: "TV", icon: "tv", colour: "#5e5ce6" }, { id: "home", label: "Home", icon: "speakers", colour: "#2fb6a8" }, { id: "library", label: "Library", icon: "disk", colour: "#0a84ff" },
   { id: "keys", label: "Shortcuts", icon: "keys", colour: "#8e8e93" }, { id: "about", label: "About", icon: "info", colour: "#af52de" },
 ];
 let last: Section = "look";
+/** The page Settings opens at. */
+export const settingsAt = (section: Section) => { last = section; };
 
 const Badge = ({ icon, colour }: { icon: IconName; colour: string }) => <i className="badge" style={{ background: `linear-gradient(color-mix(in srgb, ${colour}, white 18%), ${colour})` }}><Icon name={icon} size={15} weight={2.4} /></i>;
 const Link = ({ to, children }: { to: string; children: string }) => <a href={to} target="_blank" rel="noreferrer">{children}</a>;
@@ -63,8 +65,42 @@ function Sound() {
     <section className="panel">
       <Toggle name="lyricsOnline" label="Look for lyrics online" detail="Sends the song’s title and artist to LRCLIB, and nothing else" />
     </section>
+    <h3>Search</h3>
+    <section className="panel"><Toggle name="podcasts" label="Podcasts" detail="Search also finds shows and episodes" /></section>
     <h3>Discover</h3>
     <section className="panel"><Toggle name="continuous" label="Keep the music coming" detail="Adds new songs as you get to the end of the mix" /></section>
+  </>;
+}
+
+const ways = { cast: "Google Cast", dial: "YouTube on the TV", code: "Linked with a code" };
+function Television() {
+  const { tv, tvs, linked, looking, reaching } = useApp(), [code, setCode] = useState(""), [trying, setTrying] = useState(false), [fault, setFault] = useState("");
+  useEffect(() => { void app.findTVs(); }, []);
+  const link = async () => {
+    setTrying(true);
+    setFault("");
+    try { await app.linkTV(code); setCode(""); } catch (error) { setFault(reason(error)); }
+    setTrying(false);
+  };
+  const all = [...tvs, ...linked, ...(tv && ![...tvs, ...linked].some((it) => it.id === tv.id) ? [tv] : [])];
+  return <>
+    <h3>Play on a TV</h3>
+    <section className="panel">
+      {all.map((it) => <div className="setting tv" key={it.id}>
+        <Button className="reach" disabled={!!reaching || tv?.id === it.id} onClick={() => void app.connectTV(it)}><Badge icon="tv" colour="#5e5ce6" /><span className="names"><b>{it.name}</b><small>{tv?.id === it.id ? "Playing here" : reaching === it.id ? "Connecting…" : ways[it.kind]}</small></span>{tv?.id === it.id && <Icon name="check" size={17} weight={2.6} />}</Button>
+        {tv?.id === it.id ? <Button className="pill slim" onClick={() => app.leaveTV()}>Disconnect</Button>
+          : reaching === it.id ? <Spinner /> : it.kind === "code" && <Button className="icon" aria-label={`Remove ${it.name}`} title="Remove" onClick={() => app.forgetTV(it)}><Icon name="bin" size={15} /></Button>}
+      </div>)}
+      <div className="setting">{looking ? <Spinner label="Looking for TVs…" /> : <><span className="names"><small>{tvs.length ? "Only TVs in this Wi-Fi are listed" : "No TV found in this Wi-Fi"}</small></span><Button className="pill slim" onClick={() => void app.findTVs()}><Icon name="refresh" size={12} weight={2.6} />Look again</Button></>}</div>
+    </section>
+    <h3>Link with TV code</h3>
+    <form className="join" onSubmit={(event) => { event.preventDefault(); void link(); }}>
+      <input inputMode="numeric" placeholder="Code on the TV" aria-label="TV code" autoComplete="off" value={code} onChange={(event) => setCode(event.target.value)} />
+      <button type="submit" className="press pill pink" disabled={trying || code.replace(/\D/g, "").length < 10}>{trying ? "Linking…" : "Link"}</button>
+    </form>
+    {fault && <p className="failure" role="alert">{fault}</p>}
+    <p className="note">On the TV, open YouTube, then Settings, then Link with TV code. This works with any smart TV, console or TV stick.</p>
+    <p className="note">The video plays in the TV’s own YouTube app, with whatever ads YouTube shows there. Songs from your own files stay here.</p>
   </>;
 }
 
@@ -144,7 +180,7 @@ const About = () => <div className="about">
   <p>Musyca is not made or approved by YouTube or Google. Songs from Search are streamed from YouTube as a guest, and <Link to="https://www.youtube.com/terms">YouTube’s terms</Link> apply to you when you use it.</p>
 </div>;
 
-const pages: Record<Section, () => ReactNode> = { look: Look, sound: Sound, home: Home, library: Library, keys: Keys, about: About };
+const pages: Record<Section, () => ReactNode> = { look: Look, sound: Sound, tv: Television, home: Home, library: Library, keys: Keys, about: About };
 
 export function Settings() {
   const [section, setSection] = useState(last), [mark, setMark] = useState({ top: 0, height: 0 }), menu = useRef<HTMLElement>(null), Page = pages[section], at = sections.findIndex((it) => it.id === section);

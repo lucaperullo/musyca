@@ -61,11 +61,14 @@ extension Player {
       play(track, in: [track])
       return
     }
+    if television != nil && track.video == nil { return refuseFile() }
     var ordered = queue
     if let old = ordered.indices.first(where: { $0 > index && ordered[$0].id == track.id }) {
       ordered.remove(at: old)
     }
     ordered.insert(track, at: next ? index + 1 : ordered.endIndex)
+    // At the end a TV takes it as it is. Any other change reaches it with the next song.
+    if !next && ordered.count > queue.count, let id = track.video?.id { tell(session?.add(id)) }
     queue = ordered
     notifyQueue(next ? "Playing next" : "Added to queue")
   }
@@ -97,7 +100,7 @@ extension Player {
     noticeTask?.cancel()
     musicNotice = item
     noticeTask = Task { [weak self] in
-      do { try await Task.sleep(for: .milliseconds(item.run == nil ? 3100 : 4900)) } catch {
+      do { try await Task.sleep(for: .milliseconds(item.run == nil && item.icon != MusicNotice.warning ? 3100 : 4900)) } catch {
         return
       }
       self?.musicNotice = nil

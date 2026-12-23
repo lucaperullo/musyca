@@ -34,7 +34,8 @@ final class Alerts extends FrameLayout {
         removeCallbacks(timeout);
         if(bubble!=null){bubble.animate().cancel();removeView(bubble);}
         LinearLayout b=a.box(true);bubble=b;
-        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,a.dp(66),Gravity.TOP);
+        boolean trouble=icon==R.drawable.ic_triangle_alert;
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,a.dp(trouble&&!detail.isEmpty()?84:66),Gravity.TOP);
         int inset=a.settingsPanel!=null?a.settingsPanel.margin+10:Math.max(38,a.top+10);
         if(a.settingsPanel!=null)a.settingsPanel.banner(true);
         lp.setMargins(a.dp(16),a.dp(inset),a.dp(16),0);addView(b,lp);
@@ -48,7 +49,7 @@ final class Alerts extends FrameLayout {
         a.gap(b,11);
         LinearLayout lines=a.add(b,a.box(false),0,-2);
         TextView t=a.add(lines,a.text(title,15,UI.WHITE,620),-1,-2);t.setMaxLines(detail.isEmpty()?2:1);
-        if(!detail.isEmpty())a.add(lines,a.text(detail,13,0xc0ffffff,420),-1,20);
+        if(!detail.isEmpty()){TextView more=a.add(lines,a.text(detail,13,0xc0ffffff,420),-1,trouble?-2:20);if(trouble){more.setSingleLine(false);more.setMaxLines(2);}}
         if(run==null)a.add(b,a.button("Dismiss",R.drawable.ic_x,0xaaffffff,10,this::hide),36,38);
         else{
             TextView next=a.add(b,a.tap(a.label(action,14,UI.WHITE),()->{hide();run.run();}),70,36,6,0,0,0);
@@ -67,7 +68,7 @@ final class Alerts extends FrameLayout {
         b.animate().alpha(1).translationY(0).setDuration(390).setInterpolator(TabLens.spring(22,.74,.39)).setUpdateListener(v->invalidate()).start();
         b.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         b.announceForAccessibility(title+" "+detail);
-        postDelayed(timeout,run==null?3100:4900);
+        postDelayed(timeout,run==null&&!trouble?3100:4900);
     }
     protected void dispatchDraw(Canvas canvas){
         if(bubble==null||material==null||!canvas.isHardwareAccelerated()||bubble.getWidth()==0){

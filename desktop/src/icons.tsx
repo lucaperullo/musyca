@@ -2,7 +2,7 @@ import {
   ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpDown, AudioLines, Bell, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, CircleArrowDown,
   Info, Keyboard, Palette,
   CircleCheck, Clock, FileText, HardDrive, Heart, List, ListFilter, ListMusic, Maximize2, MessageSquareQuote, MicVocal, Minus, Monitor, Moon,
-  Network, Pencil, Plus, Repeat, Repeat1, RotateCw, Scale, Search, Settings, Share2, Shuffle, SkipForward, Sparkles, SquarePlus, TextSearch,
+  Network, Pencil, Plus, Repeat, Repeat1, RotateCw, Scale, Search, Settings, Share2, Shuffle, SkipForward, Sparkles, SquarePlus, TextSearch, Tv,
   ThumbsDown, Trash2, TriangleAlert, X, type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -15,7 +15,7 @@ const outlines = {
   back: ChevronLeft, heart: Heart, law: Scale, less: ThumbsDown, list: List, lyrics: MessageSquareQuote, mic: MicVocal, minus: Minus,
   moon: Moon, moveDown: ArrowDown, moveUp: ArrowUp, network: Network, next: SkipForward, expand: Maximize2, playlist: SquarePlus, queue: ListMusic,
   refresh: RotateCw, repeat: Repeat, repeatOne: Repeat1, save: ArrowDownToLine, search: Search, settings: Settings, share: Share2, shuffle: Shuffle,
-  sort: ArrowUpDown, sparkles: Sparkles, text: FileText, wave: AudioLines,
+  tv: Tv, sort: ArrowUpDown, sparkles: Sparkles, text: FileText, wave: AudioLines,
 } satisfies Record<string, LucideIcon>;
 
 const solid = (path: ReactNode, box = "0 0 24 24") => (size: number) => (

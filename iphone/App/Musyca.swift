@@ -126,7 +126,7 @@ struct MusicView: View {
     case 3:
       DiscoverPage(
         library: library, player: player, store: library.playlists,
-        favourites: library.favourites, expanded: $expanded, tab: $tab)
+        favourites: library.favourites, expanded: $expanded, tab: $tab, feed: library.discovery)
     case 2:
       FavouriteSongs(
         library: library, player: player, favourites: library.favourites, expanded: $expanded,
@@ -208,6 +208,9 @@ struct MusicView: View {
       }
       #endif
       .overlay(alignment: .top) { NoticeLayer(player: player) }
+      .onChange(of: expanded, initial: true) { _, open in player.covered = open }
+      .onChange(of: library.choosingTV) { _, wanted in if wanted { settings = true } }
+      .onChange(of: phase) { _, value in if value == .active { player.wakeTV() } }
       .onChange(of: library.current?.id) { _, id in
         if let current = library.current {
           if !playbackCheckActive { library.remember(current) }

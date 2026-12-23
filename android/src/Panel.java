@@ -23,9 +23,11 @@ class Panel extends FrameLayout {
     View content;
     GlassSlider volume;
     boolean adjusting,remoteLayout;
+    TV shownTV;
     void volumeChanged(){
         if(volume!=null&&p.remote&&!adjusting&&a.speakers.status!=null)
             volume.setProgress((int)Math.round(100*a.speakers.status.optDouble("gain",1)));
+        if(volume!=null&&p.tv!=null&&!adjusting)volume.setProgress(p.tvVolume);
     }
     void addVolume(int y){
         int inset=28;
@@ -34,16 +36,17 @@ class Panel extends FrameLayout {
         volume=a.at(this,new GlassSlider(a,true),inset+22,y,w-inset*2-44,46);
         volume.immersive=true;
         android.media.AudioManager audio=a.getSystemService(android.media.AudioManager.class);
-        volume.setMax(p.remote?100:audio.getStreamMaxVolume(3));
-        if(!p.remote)volume.setProgress(audio.getStreamVolume(3));else volumeChanged();
+        volume.setMax(p.remote||p.tv!=null?100:audio.getStreamMaxVolume(3));
+        if(!p.remote&&p.tv==null)volume.setProgress(audio.getStreamVolume(3));else volumeChanged();
         volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onStartTrackingTouch(SeekBar s){adjusting=true;}
             public void onProgressChanged(SeekBar s,int progress,boolean user){
-                if(user&&!p.remote)audio.setStreamVolume(3,progress,0);
+                if(user&&!p.remote&&p.tv==null)audio.setStreamVolume(3,progress,0);
             }
             public void onStopTrackingTouch(SeekBar s){
                 adjusting=false;
-                if(p.remote)a.speakers.send(Store.obj("action","setGain","gain",s.getProgress()/100.));
+                if(p.tv!=null)p.setTVVolume(s.getProgress());
+                else if(p.remote)a.speakers.send(Store.obj("action","setGain","gain",s.getProgress()/100.));
             }
         });
     }
@@ -54,15 +57,15 @@ class Panel extends FrameLayout {
         if(timeline!=null){timeline.previous=-1;timeline.invalidate();}
         if(content!=null)content.invalidate();
         volumeChanged();
-        if(!Objects.equals(current,p.song)||remoteLayout!=p.remote||mode==1&&lyrics!=p.lyrics){refresh();return;}
+        if(!Objects.equals(current,p.song)||remoteLayout!=p.remote||shownTV!=p.tv||mode==1&&lyrics!=p.lyrics){refresh();return;}
         current=p.song;
         if(current==null)return;
         if(playing!=p.playing||loading!=p.loading){
             playing=p.playing;loading=p.loading;
             play.setImageResource(loading?R.drawable.ic_ellipsis:playing?R.drawable.ic_pause_fill:R.drawable.ic_play_fill);
-            byline.setText(loading?"Buffering…":current.artist);
             if(mode==0)hero.animate().scaleX(playing?1f:.93f).scaleY(playing?1f:.93f).setDuration(180).start();
         }
+        if(!p.byline().contentEquals(byline.getText()))byline.setText(p.byline());
         if(mode==2&&upcoming!=null&&!upcoming.unchanged())upcoming.redraw(false);
         if(timing!=null)timing.setText(note());
     }
@@ -92,7 +95,7 @@ class Panel extends FrameLayout {
     }
     String note(){return p.loopA>=0?"↻  Stop loop":"≋   "+p.lyricNote;}
     void refresh(){
-        removeAllViews();remoteLayout=p.remote;content=null;upcoming=null;current=p.song;if(current==null)return;playing=p.playing;loading=p.loading;lyrics=p.lyrics;timing=null;
+        removeAllViews();remoteLayout=p.remote;shownTV=p.tv;content=null;upcoming=null;current=p.song;if(current==null)return;playing=p.playing;loading=p.loading;lyrics=p.lyrics;timing=null;
         setBackgroundColor(0xff09090c);
         View wash=a.at(this,new View(a),0,top,w,h);
         Design.continuous(wash,a.dp(34),true);
@@ -113,7 +116,7 @@ class Panel extends FrameLayout {
         hero.setElevation(a.dp(11));if(!playing&&!small){hero.setScaleX(.93f);hero.setScaleY(.93f);}
         int tx=small?side+62:side;
         title=a.at(this,a.text(current.title,small?17:21,UI.WHITE,700),tx,header,w-tx-120,28);
-        byline=a.at(this,a.text(loading?"Buffering…":current.artist,small?15:18,0xbfffffff,430),tx,header+28,w-tx-116,24);
+        byline=a.at(this,a.text(p.byline(),small?15:18,0xbfffffff,430),tx,header+28,w-tx-116,24);
         a.at(this,a.heart(current),w-122,header+3,45,46);
         ImageView options=a.at(this,a.button("More",R.drawable.ic_ellipsis,UI.WHITE,10,()->a.songMenu(current)),w-67,header+7,38,38);
         options.setTag("optical");options.setBackground(UI.shape(0x22ffffff,a.dp(19),0));
@@ -153,8 +156,8 @@ class Panel extends FrameLayout {
         if(mode!=0)(mode==1?lyricsButton:queueButton).setBackground(UI.shape(0x34ffffff,a.dp(14),0));
         LinearLayout output=a.at(this,a.tap(a.box(true),a::route),w/2-46,bottom-53,92,56);
         output.setGravity(Gravity.CENTER);output.setBackground(UI.shape(0x46ffffff,a.dp(29),0));output.setTag("optical");
-        a.add(output,a.icon(p.remote?R.drawable.ic_laptop:R.drawable.ic_smartphone,UI.WHITE,0),17,17);
-        a.gap(output,5);a.add(output,a.label(p.remote?"Laptop":"Phone",13,UI.WHITE),-2,-1);
+        a.add(output,a.icon(p.tv!=null?R.drawable.ic_tv:p.remote?R.drawable.ic_laptop:R.drawable.ic_smartphone,UI.WHITE,0),17,17);
+        a.gap(output,5);a.add(output,a.label(p.tv!=null?"TV":p.remote?"Laptop":"Phone",13,UI.WHITE),-2,-1);
     }
     Upcoming upcoming;
     void queue(int y,int height){

@@ -75,6 +75,8 @@ export const bridge: Bridge = {
   remember: async () => {}, forgetSong: async () => {}, share: async () => {}, forgetHome: async () => {}, lyricsFile: async () => null,
   neighbours: async (id) => shuffled(catalogue.filter((it) => it.id !== id)), lyrics: async () => null, homeSongs: async () => [], homeSave: async () => {}, homePlaylists: async () => [],
   import: only("Adding your own files works"), pair: only("Pairing works"),
+  podcasts: async () => ({ shows: [], episodes: [] }), show: async () => ({ name: "", by: "", episodes: [], more: null }),
+  tvFind: async () => [], tvLink: only("Playing on a TV works"), tvConnect: async () => {}, tvDo: async () => {}, onTV: () => {},
   search: async (text) => {
     await new Promise((done) => setTimeout(done, 260));
     const own = tracks.map((it, i): Video => ({ ...catalogue.find((song) => song.art === tracks[i].key)!, id: it.key, title: it.title, artist: it.artist, art: it.key }));

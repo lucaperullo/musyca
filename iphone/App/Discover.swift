@@ -17,7 +17,8 @@ enum RadioMix {
                     model: DiscoveryTaste = DiscoveryTaste()) -> [Video] {
     var pool = hearts + groups.flatMap { $0 }
     var seen = Set<String>()
-    pool = pool.filter { seen.insert($0.id).inserted }
+    // Episodes are no music to start from.
+    pool = pool.filter { $0.podcast != true && seen.insert($0.id).inserted }
     let scored = pool.map { ($0, model.seedScore($0) + Double.random(in: 0...1)) }.sorted { $0.1 > $1.1 }
     var artists = Set<String>()
     var chosen = [Video]()
@@ -132,111 +133,21 @@ struct DiscoverPage: View {
   @ObservedObject var favourites: Favourites
   @Binding var expanded: Bool
   @Binding var tab: Int
-  @State private var focusTrack: Video?
+  @ObservedObject var feed: DiscoveryFeed
   @AppStorage("continuousDiscovery") private var continuous = true
-  @State private var page = 0
-  @State private var finishedPage = -1
-  @State private var usedSeeds = Set<String>()
-  @State private var reserve: [Suggestion] = []
   @State private var nearEnd = false
-  @State private var choice = "all"
-  @State private var wider = false
-  @State private var picks: [Suggestion] = []
-  @State private var loading = false
-  @State private var problem: String?
-  @State private var generation = 0
-  @State private var loaded = ""
   @AppStorage("hiddenDiscoveries") private var exclusions = ""
   private var hidden: Set<String> { Set(exclusions.split(separator: ",").map(String.init)) }
-  private var playlists: [Playlist] { store.lists.filter { $0.seeds.contains { $0.video != nil } } }
-  private var hearts: [Video] { favourites.songs.compactMap(\.video) }
-  private var options: [(String, String)] {
-    var items = [("all", "For You")]
-    if !hearts.isEmpty { items.append(("hearts", "Favourites")) }
-    return items + playlists.map { ($0.id.uuidString, $0.name) }
-  }
-  private var active: String { options.contains { $0.0 == choice } ? choice : "all" }
-  private var request: String { "\(active)/\(wider)/\(generation)/\(options.count>1)" }
-  private var fetchID: String { request + "/" + String(page) }
-  private var displayed: [Suggestion] {
-    let ids = hidden
-    return picks.filter { !ids.contains($0.id) }
-  }
   private func loadMore(manual: Bool = false) {
-    guard (manual || (continuous && nearEnd && problem == nil)), !expanded,
-          tab == 3, !loading, loaded == request, finishedPage == page, !picks.isEmpty else { return }
-    page += 1
-  }
-
-  private func fetch() async {
-    let key = request, ticket = fetchID
-    let appending = loaded == key && !picks.isEmpty
-    let prior = appending ? picks : []
-    let previous = Set(displayed.suffix(30).map(\.id))
-    if !appending {
-      reserve.removeAll()
-      usedSeeds.removeAll()
-      nearEnd = false
-    }
-    loading = true
-    problem = nil
-    let selected = active
-    let groups = playlists.filter { selected == "all" || selected == $0.id.uuidString }.map {
-      $0.seeds.compactMap(\.video)
-    }
-    let focus = focusTrack
-    let anchors = RadioMix.seeds(
-      hearts: selected == "hearts" || selected == "all" ? hearts : [], groups: groups, focus: focus)
-    let known = favourites.songs + library.recent + library.tracks + store.lists.flatMap(\.tracks)
-    let muted = hidden, onlyNew = wider
-    let invalid = muted.union(known.map(\.id))
-    var batch = reserve.filter { !invalid.contains($0.id) }
-    var sources: [Video] = []
-    if batch.isEmpty && !anchors.isEmpty {
-      var used = usedSeeds
-      // At most one extra expansion if the first set of stations overlaps the feed.
-      for _ in 0..<2 {
-        let bases = RadioMix.continuation(anchors,from:prior,hidden:muted,used:used,model:DiscoveryTaste())
-        let stations = await RadioMix.stations(bases)
-        guard !Task.isCancelled, ticket == fetchID else {return}
-        if stations.isEmpty {
-          problem = "Can’t reach the music catalogue. Your mix is still here."
-          break
-        }
-        let currentSources = stations.map { $0.0 }
-        sources += currentSources
-        used.formUnion(currentSources.map(\.id))
-        batch = await Task.detached(priority: .userInitiated) {
-          RadioMix.rank(stations,known:known,hidden:muted,wider:onlyNew,previous:previous,
-                        focused:focus?.id,history:prior)
-        }.value
-        guard !Task.isCancelled, ticket == fetchID else { return }
-        if !batch.isEmpty || prior.isEmpty || bases.allSatisfy({ anchors.contains($0) }) {break}
-      }
-    }
-    guard !Task.isCancelled, ticket == fetchID else {return}
-    let blocked = hidden.union(favourites.songs.map(\.id))
-    batch.removeAll { blocked.contains($0.id) }
-    let next = Array(batch.prefix(15))
-    reserve = Array(batch.dropFirst(next.count))
-    usedSeeds.formUnion(sources.map(\.id))
-    picks = prior + next
-    if next.isEmpty && problem == nil {
-      problem = "No fresh matches right now. Try a different mix or refresh."
-    }
-    if !next.isEmpty {
-      var model=DiscoveryTaste()
-      model.presented(next,sources:sources)
-    }
-    loaded = key
-    finishedPage = page
-    loading = false
+    guard (manual || (continuous && nearEnd && feed.problem == nil)), !expanded, tab == 3 else { return }
+    feed.more()
   }
 
   private func play(_ first: Track, _ items: [Track]) {
     Task {
       await library.playFavourite(first, queue: items)
       guard library.current?.id == first.id else { return }
+      feed.followed(items)
       expanded = true
       let start = library.elapsed
       try? await Task.sleep(for:.seconds(35))
@@ -252,7 +163,7 @@ struct DiscoverPage: View {
         song: pick.track, current: library.current?.id == pick.id, playing: library.playing,
         action: {
           guard let offset=items.firstIndex(where: { $0.id == pick.id }) else {return}
-          play(pick.track, Array(items.dropFirst(offset).prefix(15)))
+          play(pick.track, Array(items.dropFirst(offset)))
         }
       ) {
         FavouriteButton(pick.track, library: library)
@@ -260,8 +171,8 @@ struct DiscoverPage: View {
           QueueActions(track: pick.track, library: library)
           Button("More like this", systemImage: "waveform") {
             DiscoveryTaste.learn(pick.track,.more)
-            focusTrack = pick.track.video
-            generation += 1
+            feed.focus = pick.track.video
+            feed.refresh()
           }
           Button("Not for me", systemImage: "hand.thumbsdown") {
             DiscoveryTaste.learn(pick.track,.hide)
@@ -281,55 +192,55 @@ struct DiscoverPage: View {
   private var filters: some View {
     ScrollView(.horizontal) {
       HStack(spacing: 8) {
-        ForEach(options, id: \.0) { item in
+        ForEach(feed.options, id: \.0) { item in
           Button {
-            focusTrack = nil
-            choice = item.0
-            generation += 1
+            feed.focus = nil
+            feed.choice = item.0
+            feed.refresh()
           } label: {
             Text(item.1).font(.subheadline.weight(.semibold))
               .padding(.horizontal, 16).frame(height: 38)
-              .foregroundStyle(active == item.0 ? Color.white : Color.primary)
-              .background(active == item.0 ? Color.pink : Color.primary.opacity(0.08), in: .capsule)
-          }.buttonStyle(TouchFeedback()).accessibilityAddTraits(active == item.0 ? .isSelected : [])
+              .foregroundStyle(feed.active == item.0 ? Color.white : Color.primary)
+              .background(feed.active == item.0 ? Color.pink : Color.primary.opacity(0.08), in: .capsule)
+          }.buttonStyle(TouchFeedback()).accessibilityAddTraits(feed.active == item.0 ? .isSelected : [])
         }
       }
     }.scrollIndicators(.hidden).contentMargins(.horizontal, 20, for: .scrollContent).padding(
       .horizontal, -20)
   }
   var body: some View {
-    let mix = displayed
+    let mix = feed.displayed
     let items = mix.map(\.track)
     let startingMix = Array(items.prefix(15))
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 0) {
         TitleRow(title: "Discover") {
-          if options.count > 1 {
+          if feed.options.count > 1 {
             Button {
-              generation += 1
+              feed.refresh()
             } label: {
               GlassIcon(icon: "arrow.clockwise")
-            }.accessibilityLabel("Refresh mix").disabled(loading)
+            }.accessibilityLabel("Refresh mix").disabled(feed.loading)
             Menu {
               Toggle("Continuous feed", isOn: $continuous)
-              Toggle("New artists only", isOn: $wider)
+              Toggle("New artists only", isOn: $feed.wider)
               Button("Reset discovery learning",systemImage:"arrow.counterclockwise") {
                 DiscoveryTaste.reset()
-                focusTrack=nil
-                generation += 1
+                feed.focus = nil
+                feed.refresh()
               }
               if !hidden.isEmpty {
                 Button("Restore hidden songs") {
                   exclusions = ""
-                  generation += 1
+                  feed.refresh()
                 }
               }
             } label: {
-              GlassIcon(icon: "slider.horizontal.3", selected: wider)
+              GlassIcon(icon: "slider.horizontal.3", selected: feed.wider)
             }.accessibilityLabel("Tune mix")
           }
         }
-        if options.count == 1 {
+        if feed.options.count == 1 {
           ContentUnavailableView {
             Label("What do you love?", systemImage: "heart.circle")
           } description: {
@@ -342,19 +253,19 @@ struct DiscoverPage: View {
           .padding(.top, 65)
         } else {
           filters.padding(.vertical, 14)
-          if let focusTrack {
+          if let focus = feed.focus {
             Button {
-              self.focusTrack = nil
-              generation += 1
+              feed.focus = nil
+              feed.refresh()
             } label: {
-              Label("More like " + focusTrack.title, systemImage:"xmark.circle.fill")
+              Label("More like " + focus.title, systemImage:"xmark.circle.fill")
                 .lineLimit(1).font(.subheadline.weight(.semibold))
             }.padding(.bottom,10)
           }
           HStack {
-            Text(wider ? "New artists" : "Your discovery mix").font(.title2.bold())
+            Text(feed.wider ? "New artists" : "Your discovery mix").font(.title2.bold())
             Spacer()
-            if !items.isEmpty && !loading {
+            if !items.isEmpty && !feed.loading {
               Button {
                 store.sheet = .new(startingMix)
               } label: {
@@ -364,30 +275,30 @@ struct DiscoverPage: View {
               }
             }
           }
-          if loaded != request || (loading && picks.isEmpty) {
+          if feed.loaded != feed.request || (feed.loading && feed.picks.isEmpty) {
             ProgressView("Finding songs…").frame(maxWidth: .infinity).padding(.top, 55)
           } else if items.isEmpty {
             ContentUnavailableView {
               Label("Try another mix", systemImage: "music.note")
             } description: {
-              Text(problem ?? "Try another playlist or heart more songs to widen your mix.")
+              Text(feed.problem ?? "Try another playlist or heart more songs to widen your mix.")
             } actions: {
-              Button("Refresh") { generation += 1 }
+              Button("Refresh") { feed.refresh() }
             }.frame(maxWidth: .infinity)
           } else {
-            Text(continuous ? "Keep scrolling for more matches. Play or save the first 15 as a mix." : "Choose More like this in ••• to tune your next picks.").font(.subheadline)
+            Text(continuous ? "Keep scrolling, or just keep listening. Saving keeps the first 15." : "Choose More like this in ••• to tune your next picks.").font(.subheadline)
               .foregroundStyle(.secondary).padding(.bottom, 16)
-            PlayActions(songs: startingMix, start: play).padding(.bottom, 10)
+            PlayActions(songs: items, start: play).padding(.bottom, 10)
             ForEach(mix) { pick in row(pick, items) }
             VStack(spacing: 10) {
-              if let problem {
+              if let problem = feed.problem {
                 Text(problem).foregroundStyle(.secondary).font(.subheadline)
               }
-              if loading {
+              if feed.loading {
                 ProgressView("Finding more matches…")
-              } else if !continuous || problem != nil || nearEnd {
+              } else if !continuous || feed.problem != nil || nearEnd {
                 Button { loadMore(manual:true) } label: {
-                  Label(problem == nil ? "Load more" : "Try again",systemImage:"arrow.clockwise")
+                  Label(feed.problem == nil ? "Load more" : "Try again",systemImage:"arrow.clockwise")
                     .font(.headline).frame(maxWidth:.infinity,minHeight:48)
                     .glassEffect(.regular.interactive(),in:.capsule)
                 }.buttonStyle(TouchFeedback())
@@ -403,12 +314,15 @@ struct DiscoverPage: View {
         nearEnd = close
         if close { loadMore() }
       }
-      .onChange(of: continuous) { _, enabled in if enabled { loadMore() } }
+      .onChange(of: continuous) { _, enabled in
+        if enabled {
+          loadMore()
+          feed.top()
+        }
+      }
       .onChange(of: expanded) { _, open in if !open { loadMore() } }
       .onChange(of: tab) { _, value in if value == 3 { loadMore() } }
-      .id(request)
-      .task(id: fetchID) {
-        if loaded != request || finishedPage != page { await fetch() }
-      }
+      .id(feed.request)
+      .task(id: feed.request) { feed.start() }
   }
 }

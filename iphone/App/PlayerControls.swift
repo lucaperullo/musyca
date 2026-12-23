@@ -1,6 +1,13 @@
 import MediaPlayer
 import SwiftUI
 
+/// "4:07", or "1:10:45" for an episode
+func clockText(_ seconds: Double) -> String {
+  let n = Int(max(0, seconds))
+  if n >= 3600 { return String(format: "%d:%02d:%02d", n / 3600, (n % 3600) / 60, n % 60) }
+  return String(format: "%d:%02d", n / 60, n % 60)
+}
+
 struct PlaybackRail: View {
   let library: Library
   let playing: Bool
@@ -9,11 +16,6 @@ struct PlaybackRail: View {
   var tick: Date? = nil
   @GestureState private var fraction: Double?
   @Environment(\.accessibilityReduceMotion) var reduced
-  private func stamp(_ value: Double) -> String {
-    let n = Int(max(0, value))
-    if n >= 3600 { return String(format: "%d:%02d:%02d", n / 3600, (n % 3600) / 60, n % 60) }
-    return String(format: "%d:%02d", n / 60, n % 60)
-  }
   var body: some View {
     FrameContent(paused: !playing || buffering || fraction != nil) {
       #if DEVICE_METRICS
@@ -44,9 +46,9 @@ struct PlaybackRail: View {
                 })
         }.frame(height: 36)
         HStack {
-          Text(stamp(value))
+          Text(clockText(value))
           Spacer()
-          Text(library.duration > 0 ? "−" + stamp(length - value) : "–:––")
+          Text(library.duration > 0 ? "−" + clockText(length - value) : "–:––")
         }.font(.caption.monospacedDigit().weight(.medium)).foregroundStyle(
           .white.opacity(fraction == nil ? 0.72 : 1)
         )
@@ -54,7 +56,7 @@ struct PlaybackRail: View {
       }
     }
     .accessibilityElement(children: .ignore).accessibilityLabel("Song position")
-    .accessibilityValue(stamp(library.elapsed) + " of " + stamp(library.duration))
+    .accessibilityValue(clockText(library.elapsed) + " of " + clockText(library.duration))
     .accessibilityAdjustableAction { direction in
       let amount: Double = direction == .increment ? 10 : -10
       Task { await library.seek(min(library.duration, max(0, library.elapsed + amount))) }
@@ -137,11 +139,28 @@ struct PhoneVolume: UIViewRepresentable {
 
 struct PlaybackVolume: View {
   @ObservedObject var library: Library
+  /// A TV's volume is the player's to tell
+  @ObservedObject private var player: Player
   @State private var value: Double?
+  init(library: Library) {
+    self.library = library
+    player = library.player
+  }
   var body: some View {
     HStack(spacing: 12) {
       Image(systemName: "speaker.fill")
-      if library.remoteTrack == nil {
+      if let tv = player.television {
+        Slider(
+          value: Binding(get: { value ?? player.tvVolume }, set: { value = $0 }),
+          in: 0...1,
+          onEditingChanged: { editing in
+            if !editing, let v = value {
+              player.setTVVolume(v, done: true)
+              value = nil
+            }
+          }
+        ).accessibilityLabel("\(tv.name) volume")
+      } else if library.remoteTrack == nil {
         PhoneVolume().frame(height: 27)
       } else {
         Slider(

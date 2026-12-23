@@ -41,10 +41,10 @@ final class Upcoming extends LinearLayout {
         LinearLayout caption=a.add(h,a.box(false),0,-2);
         a.add(caption,a.text(history?"History":"Up Next",24,UI.WHITE,725),-1,29);
         LinearLayout meta=a.add(caption,a.box(true),-1,19);
-        a.add(meta,a.icon(shared?R.drawable.ic_laptop:R.drawable.ic_smartphone,dim,0),14,14);
+        a.add(meta,a.icon(shared?R.drawable.ic_laptop:p.tv!=null?R.drawable.ic_tv:R.drawable.ic_smartphone,dim,0),14,14);
         a.gap(meta,5);
         int count=positions.size();
-        String summary=count+(count==1?" song":" songs")+(secs>=60?"  ·  "+secs/60+" min":"");
+        String summary=count+(count==1?" song":" songs")+(secs>=60?"  ·  "+(secs>=3600?secs/3600+"h "+secs/60%60+"m":secs/60+" min"):"");
         a.add(meta,a.text(summary,12,dim,500),0,-1);
         if(history)control(h,"Up Next",R.drawable.ic_chevron_left,()->{history=false;redraw(true);});
         else{

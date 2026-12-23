@@ -17,7 +17,7 @@ function NoticeLayer() {
   const { notice } = useApp();
   if (!notice) return null;
   return (
-    <div className="notice" key={notice.id} role="status">
+    <div className={"notice" + (notice.icon === "alert" ? " alert" : "")} key={notice.id} role="status">
       <Glass radius={29} tint="rgba(20,10,16,0.62)">
         {notice.cover ? <Cover track={notice.cover} size={42} radius={12} /> : <i><Icon name={notice.icon as never ?? "check"} size={18} weight={2.4} /></i>}
         <span className="names"><b>{notice.title}</b>{notice.detail && <small>{notice.detail}</small>}</span>

@@ -33,6 +33,11 @@ JNIEXPORT void JNICALL J(load)(JNIEnv *e,jclass c,jlong t,jstring id){
     ym_load(t,s);
     (*e)->ReleaseStringUTFChars(e,id,s);
 }
+JNIEXPORT void JNICALL J(next)(JNIEnv *e,jclass c,jstring id){
+    const char *s=id?(*e)->GetStringUTFChars(e,id,NULL):NULL;
+    ym_next(s);
+    if(s)(*e)->ReleaseStringUTFChars(e,id,s);
+}
 JNIEXPORT void JNICALL J(command)(JNIEnv *e,jclass c,jlong t,jint k,jlong ms){
     switch(k){case 0:ym_stop(t);break;case 1:ym_play(t);break;case 2:ym_pause(t);break;case 3:ym_seek(t,ms);break;}
 }

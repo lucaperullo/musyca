@@ -164,7 +164,7 @@ abstract class UI extends Activity {
         v.animate().alpha(1).scaleX(1).scaleY(1).setInterpolator(TabLens.spring(25,1,.29)).setDuration(290).start();
     }
     void menu(String title,java.util.function.IntConsumer f,String... a){menu(title,Arrays.asList(a),f);}
-    static String time(long ms){long s=Math.max(0,ms/1000);return s/60+":"+(s%60<10?"0":"")+s%60;}
+    static String time(long ms){long s=Math.max(0,ms/1000);long m=s/60%60;return (s>=3600?s/3600+":"+(m<10?"0":""):"")+m+":"+(s%60<10?"0":"")+s%60;}
     static int darken(int c,float k){return Color.rgb((int)(Color.red(c)*k),(int)(Color.green(c)*k),(int)(Color.blue(c)*k));}
     void scrollRate(View v){if(Build.VERSION.SDK_INT>=35)v.setRequestedFrameRate(120f);}
     protected void onCreate(Bundle b){

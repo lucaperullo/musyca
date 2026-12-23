@@ -358,6 +358,7 @@ extension Library {
   }
 
   func playFavourite(_ item: Track, queue: [Track]) async {
+    if player.television != nil { return player.play(item, in: queue) }
     guard !commandBusy else { return }
     if useHome && !localHostOnly && queue.contains(where: { $0.video != nil }) {
       let i = queue.firstIndex(of: item) ?? 0

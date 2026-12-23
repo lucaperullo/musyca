@@ -142,7 +142,7 @@ struct MusicRow<Trailing: View>: View {
       }.buttonStyle(TouchFeedback(scale: 0.985))
       #if targetEnvironment(macCatalyst)
       if song.seconds > 0 {
-        Text(String(format: "%d:%02d", Int(song.seconds)/60, Int(song.seconds)%60))
+        Text(clockText(song.seconds))
           .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
       }
       #endif
@@ -197,7 +197,7 @@ struct LibraryPage: View {
     } label: {
       HStack(spacing: 7) {
         Circle().fill(library.online ? Color.mint : Color.secondary).frame(width: 7, height: 7)
-        Text(library.useHome ? Output.speakers : "This \(Output.phone.rawValue)")
+        Text(library.player.television?.name ?? (library.useHome ? Output.speakers : "This \(Output.phone.rawValue)"))
         Image(systemName: "chevron.down").font(.caption2.bold())
       }.font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
         .frame(minHeight: 38).contentShape(.rect)
@@ -220,6 +220,7 @@ struct LibraryPage: View {
         }
         Button("Play on \(Output.phone.rawValue)", systemImage: Output.deviceIcon) {
           Task {
+            library.player.leaveTV()
             library.route = .phone
             await library.play(song, list: group)
           }
@@ -227,6 +228,7 @@ struct LibraryPage: View {
         if library.online && song.remote != nil {
           Button("Play on \(Output.home.rawValue)", systemImage: "hifispeaker.2.fill") {
             Task {
+              library.player.leaveTV()
               library.route = .home
               await library.play(song, list: group)
             }

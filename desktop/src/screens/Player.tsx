@@ -5,6 +5,7 @@ import { stamp } from "../model";
 import { Button, Cover, Glass, GlassIcon, HeartButton, MenuButton, Segments, Slider, Spinner, Wash, type Item } from "../parts";
 import { Lyrics } from "./Lyrics";
 import { Queue } from "./Queue";
+import { settingsAt } from "./Settings";
 
 /** The song's position. It moves by itself, without the rest of the screen redrawing. */
 export function Rail({ asleep }: { asleep?: boolean }) {
@@ -42,7 +43,7 @@ export function Rail({ asleep }: { asleep?: boolean }) {
   );
 }
 
-const Volume = () => { const { volume, shared, home } = useApp(); return <div className="volume"><Icon name="quiet" size={17} /><Slider value={volume} label={shared ? `${home!.name} volume` : "Volume"} onChange={(value, done) => app.setVolume(value, done)} /><Icon name="loud" size={19} /></div>; };
+const Volume = () => { const { volume, shared, home, tv } = useApp(); return <div className="volume"><Icon name="quiet" size={17} /><Slider value={volume} label={tv ? `${tv.name} volume` : shared ? `${home!.name} volume` : "Volume"} onChange={(value, done) => app.setVolume(value, done)} /><Icon name="loud" size={19} /></div>; };
 
 function PlayButton({ size, glyph }: { size: number; glyph: number }) {
   const { playing, buffering } = useApp();
@@ -57,11 +58,11 @@ const Skip = ({ by, size, className = "" }: { by: 1 | -1; size: number; classNam
 );
 
 export function PlayerBar() {
-  const { current, expanded } = useApp();
+  const { current, expanded, byline } = useApp();
   if (!current) return null;
   return (
     <Glass radius={24} tone="bar" className="bar" role="region" aria-label="Player">
-      <Button className="song" title="Now Playing  Ctrl+L" onClick={() => app.expand(true)}><Cover track={current} size={46} radius={10} /><span className="names"><b>{current.title}</b><small>{current.artist}</small></span></Button>
+      <Button className="song" title="Now Playing  Ctrl+L" onClick={() => app.expand(true)}><Cover track={current} size={46} radius={10} /><span className="names"><b>{current.title}</b><small>{byline}</small></span></Button>
       <HeartButton track={current} small />
       <span className="transport"><Skip by={-1} size={28} /><PlayButton size={42} glyph={24} /><Skip by={1} size={28} /></span>
       <Rail asleep={expanded} />
@@ -95,10 +96,10 @@ function Transport() {
 }
 
 function Heading() {
-  const { current, practice, lines, online } = useApp(), song = current!;
+  const { current, practice, lines, online, byline } = useApp(), song = current!;
   return (
     <div className="heading-now" key={song.key}>
-      <span className="names"><b>{song.title}</b><small>{song.artist}</small></span>
+      <span className="names"><b>{song.title}</b><small>{byline}</small></span>
       <HeartButton track={song} size={44} />
       <MenuButton className="dots" aria-label="Song options" items={() => [
         practice && { label: "Stop looping", icon: "repeatOne", run: () => app.loop(null) },
@@ -111,14 +112,20 @@ function Heading() {
   );
 }
 
-const outputs = (): Item[] => [
-  { label: "Automatic", checked: app.route === "automatic", run: () => app.select("automatic") },
-  { label: app.home!.name, checked: app.route === "home", run: () => app.select("home") },
-  { label: `This ${app.device}`, checked: app.route === "here", run: () => app.select("here") },
-];
+const outputs = (): Item[] => {
+  const { tv, home, route } = app;
+  return [
+    ...(home ? [
+      { label: "Automatic", checked: !tv && route === "automatic", run: () => app.select("automatic") },
+      { label: home.name, checked: !tv && route === "home", run: () => app.select("home") },
+    ] : []),
+    { label: `This ${app.device}`, checked: !tv && (!home || route === "here"), run: () => (home ? app.select("here") : app.leaveTV()) }, "line",
+    ...(tv ? [{ label: tv.name, checked: true }, { label: "Disconnect", icon: "close" as const, run: () => app.leaveTV() }]
+      : [{ label: "Play on a TV…", icon: "tv" as const, run: () => { settingsAt("tv"); app.open({ kind: "settings" }); } }]),
+  ];
+};
 function Where({ glass }: { glass?: boolean }) {
-  const { shared, home, device } = useApp(), inside = <><Icon name={shared ? "speakers" : "computer"} size={17} />{shared ? home!.name : `This ${device}`}</>;
-  if (!home) return <span className="where still">{glass ? <Glass radius={19}>{inside}</Glass> : inside}</span>;
+  const { shared, home, device, tv } = useApp(), inside = <><Icon name={tv ? "tv" : shared ? "speakers" : "computer"} size={17} />{tv ? tv.name : shared ? home!.name : `This ${device}`}</>;
   return <MenuButton className="where" aria-label="Where music plays" items={outputs}>{glass ? <Glass radius={19}>{inside}</Glass> : inside}</MenuButton>;
 }
 

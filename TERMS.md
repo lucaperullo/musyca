@@ -1,6 +1,6 @@
 # Musyca: terms and privacy
 
-_Last updated: December 22, 2026_
+_Last updated: December 23, 2026_
 
 ## Terms
 
@@ -35,6 +35,7 @@ from what you play and skip.
 |---|---|---|
 | Searches, songs you play from Search or Discover, the songs Discover starts from, and their pictures | YouTube and Google, as a guest. They see your internet address, as with any website. [Google's privacy policy](https://policies.google.com/privacy) applies. | Play only your own files |
 | The title and artist of the song that is playing, to find its lyrics | [LRCLIB](https://lrclib.net) | None yet |
+| Which videos to play, if you connect a TV | The TV, and YouTube, which carries the commands between the two. YouTube shows its own ads there | Don't connect one |
 | Your queue, favourites and playlists, if you pair a home server | The computer at home that you paired, and nobody else | Don't pair one |
 
 Downloading Musyca from GitHub is covered by

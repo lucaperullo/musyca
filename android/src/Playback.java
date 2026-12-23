@@ -34,8 +34,25 @@ public class Playback extends Service {
     long loopA=-1,loopB=-1;
     static AudioAttributes attributes(){return new AudioAttributes.Builder().setUsage(1).setContentType(2).build();}
     void changed(){if(notifyUI!=null)notifyUI.run();}
+    /** YouTube makes this song wait, long enough to say so */
+    boolean waiting;
+    /** Songs YouTube refused one after another */
+    int refused;
+    /** The song that already got its second try */
+    String retried="";
+    /** Where the next song starts, and where this one goes on once it plays */
+    long startAt,resumeAt;String startKey="";
+    String asked="";long askedAt,notedAt;
+    /** Finds more songs when the queue runs low */
+    interface Source{void more(java.util.function.Consumer<List<Song>> done);}
+    Source source;
+    boolean refilling;
+    /** The line under the title: who it is by, or what it waits for */
+    String byline(){return song==null?"":remote?loading?"Buffering…":song.artist:advert?"Advert on the TV":waiting&&loading?"Waiting for YouTube…":song.artist;}
     java.util.function.Consumer<String> alert;
     void toast(String s){if(alert!=null)alert.accept(s);}
+    java.util.function.BiConsumer<String,String> warn;
+    void problem(String title,String detail){if(warn!=null)warn.accept(title,detail);}
     public void onCreate(){
         super.onCreate();db=new Store(this);listen=new ListenHere(db);trip=new Trip(db);route=db.prefs.getInt("route",0);hearts=new HeartSync(this);room=new RoomClock(this);
         getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel("music","Playback",2));
@@ -48,7 +65,7 @@ public class Playback extends Service {
             public void onSeekTo(long ms){seek(ms);}
         });
         focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(attributes()).setWillPauseWhenDucked(false).setOnAudioFocusChangeListener(change->{
-            if(remote||change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)return;
+            if(remote||tv!=null||change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)return;
             if(change==AudioManager.AUDIOFOCUS_LOSS){
                 resume=false;
                 if(playing)toggle();
@@ -62,7 +79,7 @@ public class Playback extends Service {
         if(Build.VERSION.SDK_INT>=33)registerReceiver(noisy,filter,RECEIVER_NOT_EXPORTED);else registerReceiver(noisy,filter);
         handler.post(tick);
     }
-    final BroadcastReceiver noisy=new BroadcastReceiver(){public void onReceive(Context c,Intent i){if(playing&&!remote)toggle();}};
+    final BroadcastReceiver noisy=new BroadcastReceiver(){public void onReceive(Context c,Intent i){if(playing&&!remote&&tv==null)toggle();}};
     public int onStartCommand(Intent intent,int flags,int id){
         if(intent!=null&&song!=null&&intent.getAction()!=null)switch(intent.getAction()){
             case "toggle":toggle();break;case "next":skip(1);break;case "prev":previous();break;case "stop":stopMusic();break;
@@ -70,6 +87,7 @@ public class Playback extends Service {
         return START_NOT_STICKY;
     }
     public void onDestroy(){
+        noteEpisode(false);if(hand!=null)hand.close();
         listen.join(false);hearts.close();room.close();handler.removeCallbacksAndMessages(null);unregisterReceiver(noisy);release();session.release();
         if(Engine.owner==this)Engine.owner=null;
         getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);super.onDestroy();
@@ -102,26 +120,35 @@ public class Playback extends Service {
     void release(){
         long old=token++;
         if(local!=null){local.release();local=null;}
-        if(!remote&&song!=null&&song.online())Engine.command(old,0,0);
-        remote=ready=playing=loading=false;
+        if(!remote&&tv==null&&song!=null&&song.online())Engine.command(old,0,0);
+        remote=ready=playing=loading=waiting=advert=false;
     }
-    void stopMusic(){listen.join(false);release();song=null;session.setActive(false);getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();changed();}
+    void stopMusic(){noteEpisode(false);source=null;leaveTV();startAt=0;listen.join(false);release();song=null;session.setActive(false);getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();changed();}
     long roomSequence;
     String roomRevision="";
-    void now(Song song){play(List.of(song),0,true);}
+    void now(Song song){source=null;play(List.of(song),0,true);}
     void play(List<Song> items,int start){play(items,start,false);}
     void play(List<Song> items,int start,boolean single){
         if(items.isEmpty()||start<0||start>=items.size())return;
+        if(tv!=null){
+            Song first=items.get(start);
+            if(!first.online()){toast("Your own files play only here");return;}
+            items=new ArrayList<>(items);items.removeIf(s->!s.online());start=items.indexOf(first);
+        }
+        noteEpisode(false);
         release();queue=new ArrayList<>();for(Song s:items)queue.add(db.live(s));index=start;song=queue.get(start);
+        if(!retried.equals(song.key))retried="";
         long t=token;Song selection=song;
-        lyrics=null;lyricNote="Looking for lyrics…";loopA=loopB=-1;clock(0);duration=(long)(song.seconds*1000);
+        lyrics=null;lyricNote="Looking for lyrics…";loopA=loopB=-1;duration=(long)(song.seconds*1000);
         loading=playing=true;failed=false;resume=false;
+        resumeAt=startAt>0&&startKey.equals(song.key)?startAt:episodeAt(song);startAt=0;clock(resumeAt);
         db.recent.remove(song);db.recent.add(0,song);if(db.recent.size()>30)db.recent.remove(30);db.save();
-        remote=route!=1&&db.online&&(!db.localHostOnly()||queue.stream().noneMatch(Song::online))&&queue.stream().allMatch(s->s.online()||!s.remote.isEmpty());
+        remote=tv==null&&route!=1&&db.online&&(!db.localHostOnly()||queue.stream().noneMatch(Song::online))&&queue.stream().allMatch(s->s.online()||!s.remote.isEmpty());
         startForegroundService(new Intent(this,Playback.class));publish();
         if(!remote)listen.join(false);
         if(!remote&&getSystemService(AudioManager.class).requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){fail("Audio focus unavailable");return;}
-        if(remote){
+        if(tv!=null)cast();
+        else if(remote){
             List<Song> selected=new ArrayList<>(queue.subList(start,Math.min(start+100,queue.size())));
             control(Store.obj("action",single?"now":"set","tracks",Song.array(selected)));
         }else if(db.file(song).isFile())localPlay();
@@ -131,7 +158,172 @@ public class Playback extends Service {
             catch(Exception e){handler.post(()->{if(t==token)fail("Connect at home to save this song");});}
         });
         loadLyrics();
-        handler.postDelayed(()->{if(t==token&&!remote&&loading)fail("Playback timed out. Tap play to retry.");},55000);
+        handler.postDelayed(()->{if(t==token&&!remote&&loading){waiting=true;changed();}},3000);
+        handler.postDelayed(()->{if(t==token&&!remote&&tv==null&&loading)fail("Check your connection, then tap play.");},55000);
+        refill();
+    }
+    /** The music goes on: when the queue runs low, its source finds more. */
+    void refill(){
+        Source from=source;
+        if(from==null||refilling||queue.size()-index>4)return;
+        refilling=true;
+        from.more(more->{
+            refilling=false;
+            if(source!=from||more.isEmpty())return;
+            List<Song> fresh=new ArrayList<>();
+            for(Song s:more)if(!queue.contains(s)&&!fresh.contains(s)&&!db.hidden.contains(s.key))fresh.add(s);
+            if(fresh.isEmpty())return;
+            if(remote){control(Store.obj("action","add","tracks",Song.array(fresh)));return;}
+            // It had already come to its end while more was on its way.
+            boolean over=song!=null&&!playing&&!failed&&duration>0&&position()>=duration-50;
+            for(Song s:fresh)add(s);
+            if(over)skip(1);else changed();
+        });
+    }
+    /** To the end of the queue, on the TV as well */
+    void add(Song s){
+        if(tv!=null&&!s.online()){toast("Your own files play only here");return;}
+        queue.add(s);if(hand!=null)hand.add(s.video);
+    }
+    /** Asks YouTube for the next song while this one plays */
+    void ahead(){
+        if(remote||tv!=null||loading||!playing||repeat==2||song==null||position()<4000)return;
+        Song next=index+1<queue.size()?queue.get(index+1):repeat==1&&!queue.isEmpty()?queue.get(0):null;
+        if(next==null||!next.online()||db.file(next).isFile())return;
+        long now=SystemClock.elapsedRealtime();String pair=song.key+">"+next.key;
+        if(pair.equals(asked)&&(duration-position()>50000||now-askedAt<150000))return;
+        asked=pair;askedAt=now;Engine.ahead(this,next.video);
+    }
+
+    // Episodes go on where they were left
+    long episodeAt(Song s){
+        if(!s.podcast)return 0;
+        try{return new JSONObject(db.prefs.getString("episodes","{}")).optLong(s.video);}catch(org.json.JSONException e){return 0;}
+    }
+    void noteEpisode(boolean done){
+        if(song==null||!song.podcast||remote||loading&&!done)return;
+        notedAt=SystemClock.elapsedRealtime();long at=position();
+        try{
+            JSONObject all=new JSONObject(db.prefs.getString("episodes","{}"));all.remove(song.video);
+            if(!done&&at>30000&&duration>0&&at<duration*.95)all.put(song.video,at);
+            while(all.length()>200)all.remove(all.keys().next());
+            db.prefs.edit().putString("episodes",all.toString()).apply();
+        }catch(org.json.JSONException ignored){}
+    }
+
+    // ---- A TV plays the video in its own YouTube app, and this is its remote control
+    TV tv;
+    TV.Remote hand;
+    List<TV> tvs=new ArrayList<>(),linked;
+    boolean looking,advert;
+    /** The TV that is being connected */
+    TV reaching;
+    int tvVolume=50;
+    /** The video the TV was told to play, until it says so itself */
+    String tvWant="";
+    long tvFrom=-1;
+    final Runnable tvOver=()->{if(tv!=null)ended();};
+
+    List<TV> linkedTVs(){if(linked==null)linked=TV.remembered(db);return linked;}
+    void findTVs(){
+        if(looking)return;looking=true;changed();
+        Store.io.execute(()->{List<TV> found=TV.find(this);handler.post(()->{tvs=found;looking=false;changed();});});
+    }
+    /** `done` hears what went wrong, or null */
+    void linkTV(String code,java.util.function.Consumer<String> done){
+        Store.io.execute(()->{
+            try{
+                TV next=TV.link(code);
+                handler.post(()->{linkedTVs().remove(next);linked.add(0,next);TV.remember(db,linked);done.accept(null);connectTV(next);});
+            }catch(Exception e){handler.post(()->done.accept(e instanceof java.io.IOException&&e.getMessage()!=null&&e.getMessage().startsWith("That code")?e.getMessage():"Check your connection and try again."));}
+        });
+    }
+    void forgetTV(TV old){linkedTVs().remove(old);TV.remember(db,linked);if(old.equals(tv))leaveTV();changed();}
+    void connectTV(TV next){
+        if(reaching!=null)return;
+        reaching=next;changed();
+        new Thread(()->{
+            try{
+                TV.Remote made=new TV.Remote(next,this::heardTV);
+                handler.post(()->{reaching=null;onTV(next,made);});
+            }catch(Exception e){handler.post(()->{reaching=null;problem("Couldn’t reach "+next.name,e.getMessage()==null?TV.GONE:e.getMessage());changed();});}
+        },"TV").start();
+    }
+    private void onTV(TV next,TV.Remote made){
+        if(hand!=null)hand.close();
+        boolean here=song!=null&&!remote&&song.online(),on=playing;long at=here?position():0;
+        if(here){noteEpisode(false);if(tv==null)Engine.command(token,0,0);token++;if(local!=null){local.release();local=null;}}
+        else if(song!=null)release();
+        tv=next;hand=made;advert=false;
+        session.setPlaybackToRemote(new VolumeProvider(VolumeProvider.VOLUME_CONTROL_ABSOLUTE,100,tvVolume){
+            public void onSetVolumeTo(int v){setTVVolume(v);setCurrentVolume(tvVolume);}
+            public void onAdjustVolume(int d){setTVVolume(tvVolume+d*4);setCurrentVolume(tvVolume);}
+        });
+        toast(next.name+" plays the videos now");
+        if(here){Song now=song;queue.removeIf(s->!s.online());index=queue.indexOf(now);startAt=Math.max(1,at);startKey=song.key;if(on)play(queue,index);else{loading=playing=false;publish();}}
+        else if(song!=null){song=null;session.setActive(false);stopForeground(STOP_FOREGROUND_REMOVE);}
+        changed();
+    }
+    void setTVVolume(int v){tvVolume=Math.max(0,Math.min(100,v));if(hand!=null)hand.volume(tvVolume);changed();}
+    /** The song comes back here, paused where the TV was. */
+    void leaveTV(){leaveTV(false);}
+    private void leaveTV(boolean lost){
+        if(tv==null)return;
+        long at=position();noteEpisode(false);
+        String name=tv.name;TV.Remote old=hand;tv=null;hand=null;tvWant="";handler.removeCallbacks(tvOver);
+        if(!lost){if(playing)old.pause();old.close();}
+        session.setPlaybackToLocal(attributes());
+        token++;playing=loading=waiting=advert=false;clock(at);if(song!=null){startAt=Math.max(1,at);startKey=song.key;}
+        if(lost)problem(name+" is gone","The song waits here where it was.");
+        if(song!=null)publish();changed();
+    }
+    /** The queue goes to the TV, which plays on by itself even without us. */
+    private void cast(){
+        List<String> ids=new ArrayList<>();for(Song s:queue)ids.add(s.video);
+        handler.removeCallbacks(tvOver);advert=false;tvWant=song.video;long t=token;
+        hand.play(ids,index,resumeAt);tvFrom=resumeAt;resumeAt=0;
+        handler.postDelayed(()->{if(t==token&&tv!=null&&!tvWant.isEmpty()){tvWant="";if(loading)problem(tv.name+" hasn’t started the video","It may still be opening YouTube.");}},12000);
+    }
+    private void heardTV(TV.Event e){
+        if(tv==null)return;
+        if(e.gone){leaveTV(true);return;}
+        if(e.volume!=null){tvVolume=e.volume;changed();return;}
+        if(e.video!=null&&!tvWant.isEmpty()&&!e.video.equals(tvWant))return;
+        if(e.video!=null)tvWant="";
+        if(song==null||remote||!tvWant.isEmpty())return;
+        if(e.video!=null&&!e.video.equals(song.video)){
+            // It went on by itself. What comes next here may have changed since it got its list.
+            handler.removeCallbacks(tvOver);
+            Song after=index+1<queue.size()?queue.get(index+1):null;
+            if(sleepEnd||repeat==2||after!=null&&!after.video.equals(e.video)){boolean quiet=sleepEnd;ended();if(quiet)hand.pause();return;}
+            int at=-1;for(int i=index+1;i<queue.size()&&at<0;i++)if(queue.get(i).video.equals(e.video))at=i;
+            if(at<0)return; // someone else chose this one
+            if(duration>40000)DiscoveryTaste.learn(db,song,DiscoveryTaste.Signal.FINISH);
+            noteEpisode(true);
+            index=at;song=queue.get(at);duration=(long)(song.seconds*1000);clock(0);loopA=loopB=-1;lyrics=null;lyricNote="Looking for lyrics…";
+            db.recent.remove(song);db.recent.add(0,song);if(db.recent.size()>30)db.recent.remove(30);db.save();
+            loadLyrics();refill();
+        }
+        // Before and after an advert the TV still tells the advert's length and time.
+        long told=e.duration==null?0:e.duration,whole=(long)(song.seconds*1000);
+        boolean other=told>0&&(whole>0?Math.abs(told-whole)>Math.max(5000,whole*.03):told<90000);
+        if(told>0&&!other)duration=told;
+        long at=e.position!=null&&!other?e.position:position();
+        if(told>0&&!other&&tvFrom>=0){
+            // A TV that already had this video goes on where it was instead.
+            if(Math.abs(at-tvFrom)>5000){at=tvFrom;hand.seek(at);}
+            tvFrom=-1;
+        }
+        clock(at);
+        if(e.advert!=null)advert=e.advert;
+        if(e.ended){
+            // It says so between two songs as well, so the last word is what comes in the next seconds.
+            handler.removeCallbacks(tvOver);handler.postDelayed(tvOver,index+1<queue.size()?5000:600);
+        }else if(e.playing!=null){
+            if(e.playing)handler.removeCallbacks(tvOver);
+            playing=e.playing;loading=Boolean.TRUE.equals(e.loading);if(!loading)waiting=false;
+        }
+        publish();
     }
     long cueVersion=-1,lyricGeneration;
     boolean readingCues;
@@ -139,6 +331,7 @@ public class Playback extends Service {
         long generation=++lyricGeneration;
         long t=token;Song selected=song;lyrics=null;cueVersion=-1;readingCues=false;
         if(selected==null)return;
+        if(selected.podcast){lyricNote="Episodes have no lyrics";changed();return;}
         if(remote){
             lyricNote="Waiting for shared lyrics…";
             Store.io.execute(()->{
@@ -199,18 +392,38 @@ public class Playback extends Service {
     void event(JSONObject data){
         if(failed||remote)return;
         if(data.optLong("duration")>0)duration=data.optLong("duration");
-        if(!data.isNull("position"))clock(data.optLong("position"));
+        if(!data.isNull("position")&&resumeAt==0)clock(data.optLong("position"));
         String state=data.optString("state","");
         switch(state){
-            case "ready":loading=false;ready=true;stamp=SystemClock.elapsedRealtime();if(!playing&&data.optBoolean("playing",false))Engine.command(token,2,0);break;
+            case "ready":
+                loading=waiting=false;ready=true;refused=0;stamp=SystemClock.elapsedRealtime();if(!playing&&data.optBoolean("playing",false))Engine.command(token,2,0);
+                if(resumeAt>0){long to=resumeAt;resumeAt=0;seek(to);return;}
+                break;
             case "buffering":clock(position());loading=true;break;
             case "ended":ended();return;
-            case "error":fail(data.isNull("message")?"Guest playback unavailable ("+data.optString("code","stream")+")":data.optString("message"));return;
+            case "error":refuse(data.isNull("code")?"":data.optString("code"),data.isNull("message")?"":data.optString("message"));return;
             default:return;
         }
         publish();
     }
-    void fail(String why){clock(position());playing=loading=false;failed=true;toast(why==null?"Playback error":why);if(!remote&&song!=null&&song.online())Engine.command(token,0,0);publish();}
+    /** YouTube doesn't play this song. The music goes on with the next one, unless that keeps happening. */
+    void refuse(String code,String message){
+        String title="Can’t play “"+song.title+"”",said=message.split("\n")[0].trim(),low=message.toLowerCase(Locale.ROOT);
+        boolean passing=true;
+        if(low.contains("confirm your age"))said="YouTube only plays it after signing in.";
+        else if(low.matches("(?s).*\\bbot\\b.*")){title="YouTube wants a sign-in";said="It doesn’t trust this connection right now. Try again later.";passing=false;}
+        else if(List.of("LOGIN_REQUIRED","UNPLAYABLE","ERROR").contains(code)){if(said.isEmpty())said="YouTube doesn’t offer it here.";}
+        else if(playing&&!retried.equals(song.key)){
+            // A lost connection, say. Nobody needs to hear of it if a second try works.
+            long at=position();retried=song.key;if(at>1000){startAt=at;startKey=song.key;}
+            play(queue,index);return;
+        }
+        else{passing=false;if(said.isEmpty())said="Check your connection, then tap play.";}
+        if(!passing||refused>=5||index+1>=queue.size()){fail(title,said);return;}
+        refused++;play(queue,index+1);problem(title,said);
+    }
+    void fail(String why){fail("Playback stopped",why==null?"Tap play to try again.":why);}
+    void fail(String title,String why){clock(position());playing=loading=waiting=false;failed=true;problem(title,why);if(!remote&&tv==null&&song!=null&&song.online())Engine.command(token,0,0);publish();}
     void control(JSONObject cmd){room.request(cmd,null);}
     void applyRemote(JSONObject state){
         if(!remote)return;
@@ -233,22 +446,28 @@ public class Playback extends Service {
         }
         sharedLyrics(state.optLong("cueVersion"));
         if(update)publish();
+        if(different)refill();
     }
     void toggle(){
         if(song==null)return;
         if(remote){control(Store.obj("action",playing?"stop":"start"));return;}
         if(failed||(!remote&&!playing&&duration>0&&position()>=duration-50)){play(queue,index);return;}
         resume=false;
-        if(!playing&&getSystemService(AudioManager.class).requestAudioFocus(focus)!=1)return;
+        if(startAt>0&&song.online()){play(queue,index);return;}
+        if(!playing&&tv==null&&getSystemService(AudioManager.class).requestAudioFocus(focus)!=1)return;
         clock(position());playing=!playing;
-        if(local==null&&song.online())Engine.command(token,playing?1:2,0);
+        if(hand!=null){if(playing)hand.resume();else hand.pause();}
+        else if(local==null&&song.online())Engine.command(token,playing?1:2,0);
         else if(local!=null&&ready){if(playing)local.start();else local.pause();}
+        if(!playing)noteEpisode(false);
         publish();
     }
     void seek(long ms){
         if(song==null||failed)return;
         ms=Math.max(0,Math.min(ms,duration));if(ms<loopA||ms>loopB)loopA=loopB=-1;
         clock(ms);if(remote)control(Store.obj("action","skip","index",index,"expected",index,"revision",roomRevision,"offset",ms/1000));
+        else if(startAt>0)startAt=Math.max(1,ms);
+        else if(hand!=null)hand.seek(ms);
         else if(local==null&&song.online())Engine.command(token,3,ms);else if(local!=null&&ready)local.seekTo(ms,MediaPlayer.SEEK_CLOSEST);
         publish();
     }
@@ -257,6 +476,7 @@ public class Playback extends Service {
         if(n>0&&playing&&!loading&&position()>1000&&position()<25000)DiscoveryTaste.learn(db,song,DiscoveryTaste.Signal.SKIP);
         if(remote){control(Store.obj("action",n<0?"previous":"next"));return;}if(!queue.isEmpty())play(queue,Math.floorMod(index+n,queue.size()));}
     void ended(){
+        noteEpisode(true);
         if(duration>40000&&position()>.8*duration)DiscoveryTaste.learn(db,song,DiscoveryTaste.Signal.FINISH);
         if(sleepEnd||repeat==0&&index==queue.size()-1){sleepEnd=false;playing=loading=false;clock(duration);publish();}
         else skip(repeat==2?0:1);
@@ -266,6 +486,8 @@ public class Playback extends Service {
             long now=SystemClock.elapsedRealtime();
             if(sleepAt>0&&now>=sleepAt){sleepAt=0;if(playing)toggle();}
             if(playing&&local!=null&&ready)clock(local.getCurrentPosition());
+            ahead();
+            if(playing&&!loading&&song!=null&&song.podcast&&now-notedAt>10000)noteEpisode(false);
             if(playing&&loopA>=0&&position()>=loopB)seek(loopA);
             handler.postDelayed(this,playing?(loopA>=0?55:400):1000);
         }

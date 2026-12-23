@@ -1,6 +1,12 @@
 /** What Musyca knows about a song, a playlist and a home, and the calls into the system side. */
 
-export type Video = { id: string; title: string; artist: string; art?: string; length: string };
+export type Video = { id: string; title: string; artist: string; art?: string; length: string; podcast?: boolean };
+export type Show = { id: string; name: string; by: string; art?: string };
+export type Episodes = { name: string; by: string; art?: string; episodes: (Video & { date?: string })[]; more: string | null };
+/** A TV, found in the network or linked with its code. */
+export type TV = { id: string; name: string; kind: "cast" | "dial" | "code"; screen?: string };
+/** What changed on the TV. */
+export type TVEvent = { video?: string; position?: number; duration?: number; playing?: boolean; loading?: boolean; advert?: boolean; ended?: boolean; volume?: number; gone?: boolean };
 
 export type Track = {
   key: string;
@@ -42,6 +48,13 @@ export type Bridge = {
   forgetSong(key: string, ext: string): Promise<void>;
   search(text: string): Promise<Video[]>;
   neighbours(id: string): Promise<Video[]>;
+  podcasts(text: string): Promise<{ shows: Show[]; episodes: Video[] }>;
+  show(id: string, more?: string | null): Promise<Episodes>;
+  tvFind(): Promise<TV[]>;
+  tvLink(code: string): Promise<TV>;
+  tvConnect(tv: TV): Promise<void>;
+  tvDo(action: "play" | "add" | "resume" | "pause" | "seek" | "volume" | "close", ...values: unknown[]): Promise<void>;
+  onTV(hear: (event: TVEvent) => void): void;
   lyrics(song: { title: string; artist: string; seconds: number }): Promise<{ lrc: string; duration: number } | null>;
   share(id: string): Promise<void>;
   pair(code: string): Promise<Room>;

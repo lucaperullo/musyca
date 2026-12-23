@@ -34,6 +34,8 @@ struct DiscoveryTaste {
     model.update(song,signal)
   }
   mutating func update(_ song: Track, _ signal: Signal) {
+    // Episodes teach nothing about music.
+    guard !song.episode else { return }
     let context = state.context[song.id]
     guard context != nil || signal == .like || signal == .more || signal == .hide else { return }
     let fields = context ?? ["artist:"+RadioMix.normal(song.artist)]

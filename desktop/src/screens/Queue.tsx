@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { app, useApp } from "../app";
 import { Icon } from "../icons";
-import { countText, stamp, type Track } from "../model";
+import { countText, length, stamp, type Track } from "../model";
 import { Button, contextMenu, Cover, GlassIcon, MenuButton, songActions, type Item } from "../parts";
 
 /** How much of what comes next is already on the server's disk. */
@@ -16,9 +16,9 @@ function Readiness({ next }: { next: Track[] }) {
 }
 
 export function Queue() {
-  const { queue, position, shared } = useApp(), [history, setHistory] = useState(false);
+  const { queue, position, shared, tv } = useApp(), [history, setHistory] = useState(false);
   const upcoming = queue.map((_, i) => i).filter((i) => i > position), earlier = queue.map((_, i) => i).filter((i) => i < position).reverse();
-  const list = history ? earlier : upcoming, minutes = Math.floor(list.reduce((sum, i) => sum + queue[i].seconds, 0) / 60);
+  const list = history ? earlier : upcoming, songs = list.map((i) => queue[i]);
   const actions = (i: number) => (): Item[] => [
     i > position + 1 && { label: "Play Next", icon: "next", run: () => app.move(i, position + 1) },
     i > position + 1 && { label: "Move Up", icon: "moveUp", run: () => app.move(i, i - 1) },
@@ -30,7 +30,7 @@ export function Queue() {
     <div className="queue">
       <div className="scroll">
         <header>
-          <div><h2>{history ? "History" : "Up Next"}</h2><p><Icon name={shared ? "speakers" : "computer"} size={13} />{countText(list.length)}{minutes > 0 && `\u2002·\u2002${minutes} min`}</p></div>
+          <div><h2>{history ? "History" : "Up Next"}</h2><p><Icon name={tv ? "tv" : shared ? "speakers" : "computer"} size={13} />{countText(list.length)}{songs.some((it) => it.seconds >= 60) && `\u2002·\u2002${length(songs)}`}</p></div>
           {history ? <GlassIcon size={36} glyph={17} icon="back" label="Up Next" onClick={() => setHistory(false)} /> : <>
             <GlassIcon size={36} glyph={18} icon="add" label="Add songs" onClick={() => app.open({ kind: "queue" })} />
             <MenuButton className="round" aria-label="Queue options" items={() => [

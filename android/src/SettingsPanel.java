@@ -8,14 +8,14 @@ import android.net.Uri;
 import android.text.InputType;
 import android.view.*;
 import android.widget.*;
-import java.util.Objects;
+import java.util.*;
 import java.util.function.*;
 
 /** Settings: a sheet with the sections along the top. */
 final class SettingsPanel extends FrameLayout {
-    static final String[] NAMES={"Look","Sound and lyrics","Home","Library","About"};
-    static final int[] ICONS={R.drawable.ic_palette,R.drawable.ic_speaker,R.drawable.ic_laptop,R.drawable.ic_library_stack,R.drawable.ic_info};
-    static final int[] TINTS={0xffff2e6b,0xffff9500,0xff249f9d,0xff3687ee,0xffb04be0};
+    static final String[] NAMES={"Look","Sound and lyrics","TV","Home","Library","About"};
+    static final int[] ICONS={R.drawable.ic_palette,R.drawable.ic_speaker,R.drawable.ic_tv,R.drawable.ic_laptop,R.drawable.ic_library_stack,R.drawable.ic_info};
+    static final int[] TINTS={0xffff2e6b,0xffff9500,0xff5e5ce6,0xff249f9d,0xff3687ee,0xffb04be0};
     static final String[] SIZES={"Small","Medium","Large"};
     static int shown;
     final Main a;
@@ -98,7 +98,7 @@ final class SettingsPanel extends FrameLayout {
     }
     void fill(){
         live=null;a.player.trip.onChange=null;body.removeAllViews();
-        switch(shown){case 0 -> look();case 1 -> sound();case 2 -> home();case 3 -> library();default -> about();}
+        switch(shown){case 0 -> look();case 1 -> sound();case 2 -> television();case 3 -> home();case 4 -> library();default -> about();}
         update();
     }
     void update(){if(live!=null)live.run();}
@@ -153,8 +153,45 @@ final class SettingsPanel extends FrameLayout {
             if(a.panel!=null&&a.expanded)a.panel.refresh();
         });
         toggle(panel(14),"Look for lyrics online",Edition.LYRICS,"lyricsOnline",null);
+        heading("Search",false);
+        LinearLayout search=panel(0);
+        line(search,"Podcasts","Search also finds shows and episodes",flip("Podcasts",a.podcasts(),on->{a.db.prefs.edit().putBoolean("podcasts",on).apply();a.show=null;a.talking=false;if(a.tab==3)a.showTab(3);}));
         heading("Discover",false);
         toggle(panel(0),"Keep the music coming","Adds new songs as you get to the end of the mix","continuousDiscovery",()->a.render(false));
+    }
+
+    void television(){
+        Playback p=a.player;
+        heading("Play on a TV",true);
+        LinearLayout list=panel(0);
+        String[] drawn={null};
+        live=()->{
+            List<TV> all=new ArrayList<>(p.tvs);
+            for(TV tv:p.linkedTVs())if(!all.contains(tv))all.add(tv);
+            if(p.tv!=null&&!all.contains(p.tv))all.add(p.tv);
+            StringBuilder state=new StringBuilder().append(p.looking).append(p.tv==null?"":p.tv.id).append(p.reaching==null?"":p.reaching.id);
+            for(TV tv:all)state.append(tv.id).append(tv.name);
+            if(state.toString().equals(drawn[0]))return;
+            drawn[0]=state.toString();list.removeAllViews();
+            for(TV tv:all){
+                boolean here=tv.equals(p.tv),wait=tv.equals(p.reaching);
+                LinearLayout row=a.add(list,a.box(true),-1,-2);row.setMinimumHeight(a.dp(62));
+                LinearLayout reach=a.add(row,a.tap(a.box(true),()->{if(!here)p.connectTV(tv);}),0,62);
+                badge(reach,R.drawable.ic_tv,0xff5e5ce6,36);a.gap(reach,12);
+                LinearLayout names=a.add(reach,a.box(false),0,-2);
+                a.add(names,a.text(tv.name,15,UI.WHITE,560),-1,-2);
+                a.add(names,a.text(here?"Playing here":wait?"Connecting…":tv.way(),12.5f,here?0xff64e7c5:0xb0ffffff,430),-1,-2,0,3,0,0);
+                if(here)a.add(row,pill("Disconnect",0,p::leaveTV),-2,34);
+                else if(tv.linked()&&!wait)a.add(row,a.button("Remove "+tv.name,R.drawable.ic_trash_2,0xb0ffffff,11,()->p.forgetTV(tv)),42,42);
+                rule(list);
+            }
+            line(list,p.looking?"Looking for TVs…":p.tvs.isEmpty()?"No TV found in this Wi-Fi":"TVs in this Wi-Fi","",p.looking?new Space(a):pill("Look again",R.drawable.ic_rotate_cw,p::findTVs));
+        };
+        heading("Link with TV code",false);
+        code(body,"Code on the TV","Link",android.text.InputType.TYPE_CLASS_NUMBER,text->p.linkTV(text,fault->{if(fault==null)hideKeyboard();else p.problem("Couldn’t link the TV",fault);}));
+        note("On the TV, open YouTube, then Settings, then Link with TV code. This works with any smart TV, console or TV stick.");
+        note("The video plays in the TV’s own YouTube app, with whatever ads YouTube shows there. Songs from your own files stay here.");
+        p.findTVs();
     }
 
     void home(){
@@ -362,10 +399,11 @@ final class SettingsPanel extends FrameLayout {
         a.add(parent,f,-1,46);f.setSingleLine();f.setHint(hint);f.setTextSize(15);f.setInputType(type);f.setTextColor(UI.WHITE);f.setHintTextColor(0x80ffffff);
         f.setBackground(UI.shape(0x42000000,a.dp(23),0x1fffffff));a.pad(f,16,0);
     }
-    void code(LinearLayout parent,String hint,Consumer<String> done){
+    void code(LinearLayout parent,String hint,Consumer<String> done){code(parent,hint,"Connect",129,done);}
+    void code(LinearLayout parent,String hint,String action,int type,Consumer<String> done){
         LinearLayout row=a.add(parent,a.box(true),-1,48);row.setBackground(UI.shape(0x42000000,a.dp(24),0x1fffffff));a.pad(row,5,5);
-        EditText f=a.add(row,new EditText(a),0,-1);f.setSingleLine();f.setHint(hint);f.setTextSize(15);f.setInputType(129);f.setTypeface(Typeface.DEFAULT);f.setTextColor(UI.WHITE);f.setHintTextColor(0x80ffffff);f.setBackground(null);a.pad(f,12,0);
-        TextView go=a.add(row,a.tap(a.label("Connect",14,UI.WHITE),()->{String text=f.getText().toString();f.setText("");done.accept(text);}),-2,-1);
+        EditText f=a.add(row,new EditText(a),0,-1);f.setSingleLine();f.setHint(hint);f.setTextSize(15);f.setInputType(type);f.setTypeface(Typeface.DEFAULT);f.setTextColor(UI.WHITE);f.setHintTextColor(0x80ffffff);f.setBackground(null);a.pad(f,12,0);
+        TextView go=a.add(row,a.tap(a.label(action,14,UI.WHITE),()->{String text=f.getText().toString();f.setText("");done.accept(text);}),-2,-1);
         go.setPadding(a.dp(17),0,a.dp(17),0);go.setBackground(a.gradient(0xffff4f76,0xffff2753,19));
     }
     void badge(LinearLayout l,int glyph,int colour,int size){

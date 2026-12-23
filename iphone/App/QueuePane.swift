@@ -38,12 +38,12 @@ struct QueueStack: View {
   private var items: [Track] { shared ? room.items(library) : player.queue }
   private func duration(_ time: Double) -> String {
     let t = max(0, Int(time))
-    return t == 0 ? "" : String(format: "%d:%02d", t / 60, t % 60)
+    return t == 0 ? "" : clockText(time)
   }
   private func total(_ songs: [Track], _ indices: [Int]) -> String {
     let min = Int(indices.reduce(0.0) { $0 + songs[$1].seconds } / 60)
     let count = indices.count == 1 ? "1 song" : "\(indices.count) songs"
-    return count + (min > 0 ? "  ·  \(min) min" : "")
+    return count + (min > 59 ? "  ·  \(min / 60)h \(min % 60)m" : min > 0 ? "  ·  \(min) min" : "")
   }
   private func readiness(_ list: [Track], _ upcoming: [Int]) -> some View {
     let next = upcoming.prefix(3).map { list[$0] }
@@ -184,7 +184,7 @@ struct QueueStack: View {
             .system(size: 24, weight: .bold, design: .rounded)
           ).foregroundStyle(foreground)
           HStack(spacing: 5) {
-            Image(systemName: shared ? "hifispeaker.2.fill" : Output.deviceIcon)
+            Image(systemName: shared ? "hifispeaker.2.fill" : player.television != nil ? "tv" : Output.deviceIcon)
             Text(total(list, visible)).monospacedDigit()
           }.lineLimit(1).font(.caption.weight(.medium)).foregroundStyle(dim)
         }

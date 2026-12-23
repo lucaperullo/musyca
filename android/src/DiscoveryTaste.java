@@ -53,6 +53,7 @@ final class DiscoveryTaste {
         return 1/(1+Math.exp(-z));
     }
     static void learn(Store db,Song song,Signal signal){
+        if(song.podcast)return;
         if(song==null)return;
         DiscoveryTaste model=new DiscoveryTaste(db);
         List<String> x=model.contexts.get(song.key);

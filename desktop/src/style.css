@@ -440,6 +440,8 @@ h2.over { padding: 26px 0 9px; }
 .notice i { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: linear-gradient(#ff5f7e, var(--pink)); flex: none; }
 .notice b { font-size: 15px; font-weight: 600; letter-spacing: -.02em; }
 .notice small { font-size: 13px; }
+.notice.alert .names { padding: 11px 0; }
+.notice.alert .names small { white-space: normal; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 
 /* ---- Settings */
 .sheet.settings { width: min(790px, 100%); height: min(570px, 100%); border-radius: 30px; background: none; box-shadow: 0 30px 80px rgb(0 0 0 / .5); overflow: visible; }
@@ -510,6 +512,13 @@ h2.over { padding: 26px 0 9px; }
 .join { display: flex; gap: 9px; padding: 5px; border-radius: 99px; background: rgb(0 0 0 / .26); box-shadow: inset 0 0 0 .7px rgb(255 255 255 / .1); transition: box-shadow .15s; }
 .join:focus-within { box-shadow: inset 0 0 0 1.2px var(--pink); }
 .join input { flex: 1; min-width: 0; height: 36px; padding: 0 15px; border: 0; background: none; outline: none; user-select: text; }
+.setting.tv { padding: 4px 0; }
+.setting .reach { flex: 1; min-width: 0; justify-content: flex-start; gap: 13px; min-height: 50px; text-align: left; }
+.setting .reach:disabled { opacity: 1; }
+.setting .reach .badge { width: 34px; height: 34px; border-radius: 11px; }
+.show { display: flex; align-items: flex-end; gap: 20px; padding: 8px 0 20px; }
+.show h1 { font: 700 25px/1.2 var(--rounded); letter-spacing: -.035em; white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.show .names small { font-size: 13px; }
 .panel.home { padding: 15px; display: grid; gap: 15px; }
 .who { display: flex; align-items: center; gap: 13px; }
 .who .speaker { width: 58px; height: 58px; border-radius: 14px; display: grid; place-items: center; background: rgb(255 255 255 / .12); }

@@ -7,12 +7,13 @@ enum LyricSize: String, CaseIterable {
 }
 
 private enum Section: String, CaseIterable, Identifiable {
-  case look = "Look", sound = "Sound and lyrics", home = "Home", library = "Library", keys = "Shortcuts", about = "About"
+  case look = "Look", sound = "Sound and lyrics", tv = "TV", home = "Home", library = "Library", keys = "Shortcuts", about = "About"
   var id: Self { self }
   var icon: String {
     switch self {
     case .look: "paintpalette.fill"
     case .sound: "speaker.wave.2.fill"
+    case .tv: "tv"
     case .home: "hifispeaker.2.fill"
     case .library: "externaldrive.fill"
     case .keys: "keyboard"
@@ -23,6 +24,7 @@ private enum Section: String, CaseIterable, Identifiable {
     switch self {
     case .look: Color(red: 1, green: 0.18, blue: 0.42)
     case .sound: .orange
+    case .tv: .indigo
     case .home: .teal
     case .library: .blue
     case .keys: .gray
@@ -57,12 +59,18 @@ struct SettingsPane: View {
   private func choose(_ next: Section) {
     withAnimation(reduced ? nil : .spring(duration: 0.38, bounce: 0.18)) { section = next }
   }
+  private func showTV(_ wanted: Bool) {
+    guard wanted else { return }
+    section = .tv
+    library.choosingTV = false
+  }
   private var page: some View {
     ScrollView {
       Group {
         switch section {
         case .look: LookSettings(library: library, close: close)
         case .sound: SoundSettings()
+        case .tv: TVSettings(library: library, player: library.player)
         case .home: HomeSettings(library: library, room: room)
         case .library: LibrarySettings(library: library, room: room, hearts: hearts, lists: library.playlists)
         case .keys: KeySettings()
@@ -125,6 +133,7 @@ struct SettingsPane: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     .foregroundStyle(.white).environment(\.colorScheme, .dark).tint(.pink)
+    .onChange(of: library.choosingTV, initial: true) { _, wanted in showTV(wanted) }
   }
   #else
   @State private var bannerVisible = false
@@ -166,6 +175,7 @@ struct SettingsPane: View {
       page.contentMargins(.top, 20, for: .scrollContent).padding(.horizontal, 20)
     }
     .background { SettingsWash() }
+    .onChange(of: library.choosingTV, initial: true) { _, wanted in showTV(wanted) }
     .onReceive(library.player.$musicNotice) { notice in
       withAnimation(.easeOut(duration: 0.16)) { bannerVisible = notice != nil }
     }
@@ -411,6 +421,7 @@ private struct SoundSettings: View {
   @AppStorage(LyricSize.setting) private var size = LyricSize.medium
   @AppStorage("lyricsOnline") private var online = true
   @AppStorage("continuousDiscovery") private var continuous = true
+  @AppStorage("podcasts") private var podcasts = false
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       SettingsHeading("Sound")
@@ -424,6 +435,8 @@ private struct SoundSettings: View {
         .accessibilityHidden(true)
       SettingsSwitch(options: LyricSize.allCases.map { ($0, $0.rawValue) }, value: size) { size = $0 }
       VStack(spacing: 0) { SettingsChoice(label: "Look for lyrics online", detail: Edition.lyrics, on: $online) }.panel().padding(.top, 14)
+      SettingsHeading("Search").padding(.top, 24)
+      VStack(spacing: 0) { SettingsChoice(label: "Podcasts", detail: "Search also finds shows and episodes", on: $podcasts) }.panel()
       SettingsHeading("Discover").padding(.top, 24)
       VStack(spacing: 0) {
         SettingsChoice(label: "Keep the music coming", detail: "Adds new songs as you get to the end of the mix", on: $continuous)

@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct MusicNotice: Identifiable {
+  /// Something went wrong: its detail may take two lines
+  static let warning = "exclamationmark.triangle.fill"
   let id = UUID()
   let title: String
   var detail = ""
@@ -29,7 +31,8 @@ struct NoticeLayer: View {
           VStack(alignment: .leading, spacing: 3) {
             Text(item.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
             if !item.detail.isEmpty {
-              Text(item.detail).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+              Text(item.detail).font(.system(size: 13)).foregroundStyle(.secondary)
+                .lineLimit(item.icon == MusicNotice.warning ? 2 : 1)
             }
           }
           Spacer(minLength: 0)

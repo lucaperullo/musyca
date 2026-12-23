@@ -18,6 +18,7 @@ type Callback = extern "C" fn(u64, *const c_char);
 type Result<T> = std::result::Result<T, EngineError>;
 enum Command {
     Load(String),
+    Next(String),
     Play,
     Pause,
     Stop,
@@ -137,6 +138,13 @@ impl Session {
                     .await
                     .map(|_| ())
             }
+            Command::Next(id) => {
+                let (player, log) = (self.player.clone(), self.log.clone());
+                tokio::spawn(async move {
+                    let _ = timeout(Duration::from_secs(30), player.player_preload(&id, &log)).await;
+                });
+                Ok(())
+            }
             Command::Play => self.player.player_play(&self.log).await,
             Command::Pause => self.player.player_pause(&self.log).await,
             Command::Seek(ms) => self.player.player_seek(ms, &self.log).await,
@@ -148,6 +156,7 @@ impl Session {
         let engine = self.player.clone();
         let host = self.host.clone();
         tokio::spawn(async move {
+            let mut first = true;
             let result=engine.listen_player("listen/player/status",move |v| {
                 let progress=v.get("progress").filter(|p| p["videoId"].as_str()==Some(&id));
                 if let Some(p)=progress {
@@ -155,6 +164,8 @@ impl Session {
                         "duration":p.get("duration").or(p.get("durationMs")),"samples":host.samples_played()}));
                 }
                 if let Some(state)=v.get("state") {
+                    // The first word can still be how the last song was doing.
+                    if std::mem::take(&mut first) && matches!(state["newState"].as_str(), Some("ready" | "ended")) {return;}
                     if state.get("videoId").and_then(Value::as_str).is_some_and(|s|!s.is_empty() && s!=id){return;}
                     emit(cb,token,json!({"state":state["newState"],"playing":state["playWhenReady"],
                         "code":state["code"],"message":state["userMessage"]}));
@@ -202,6 +213,16 @@ pub unsafe extern "C" fn ym_open(cache: *const c_char, cb: Callback) {
                 let mut listener: Option<tokio::task::JoinHandle<()>> = None;
                 let mut current = 0;
                 while let Some((token, cmd)) = rx.recv().await {
+                    if let Command::Next(id) = &cmd {
+                        // Someone is looking for a song: being ready saves them the start-up.
+                        if session.is_none() {
+                            session = Session::boot(&folder).await.ok();
+                        }
+                        if let Some(s) = session.as_ref().filter(|_| !id.is_empty()) {
+                            let _ = s.command(cmd).await;
+                        }
+                        continue;
+                    }
                     if let Command::Load(id) = &cmd {
                         if let Some(old) = listener.take() {
                             old.abort();
@@ -265,6 +286,14 @@ pub unsafe extern "C" fn ym_load(token: u64, id: *const c_char) {
     }
     let id = unsafe { CStr::from_ptr(id) }.to_string_lossy().into_owned();
     send(token, Command::Load(id));
+}
+/// The song that probably follows; none only starts the engine. YouTube makes a guest wait before it
+/// sends many songs, counted from when they were asked for. Asking while another song plays puts that
+/// wait where nobody hears it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ym_next(id: *const c_char) {
+    let id = if id.is_null() { String::new() } else { unsafe { CStr::from_ptr(id) }.to_string_lossy().into_owned() };
+    send(0, Command::Next(id));
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn ym_play(token: u64) {

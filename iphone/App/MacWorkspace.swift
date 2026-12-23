@@ -64,7 +64,7 @@ private struct MacPlayerBar: View {
           Cover(track: track, radius: 10).frame(width: 46, height: 46)
           VStack(alignment: .leading, spacing: 4) {
             Text(track.title).font(.system(size: 15, weight: .semibold))
-            Text(track.artist).font(.system(size: 13)).foregroundStyle(.secondary)
+            Text(library.byline(track)).font(.system(size: 13)).foregroundStyle(.secondary)
           }.lineLimit(1)
           Spacer(minLength: 0)
         }.contentShape(.rect)
@@ -92,7 +92,7 @@ private struct MacPlayerBar: View {
           PlaybackRail(library: library, playing: false, buffering: library.buffering, tick: moment.date)
         }.padding(.horizontal, 6).frame(maxWidth: .infinity)
       }
-      if width >= 965, library.remoteTrack != nil {
+      if width >= 965, library.remoteTrack != nil || player.television != nil {
         PlaybackVolume(library: library).frame(width: min(188, width * 0.16))
       }
       if width >= 880 {

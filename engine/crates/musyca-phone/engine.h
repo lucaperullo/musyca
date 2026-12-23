@@ -4,6 +4,8 @@
 typedef void (*YMCallback)(uint64_t token, const char *json);
 void ym_open(const char *cache, YMCallback callback);
 void ym_load(uint64_t token, const char *video);
+/// Prepares the song that probably follows. NULL only starts the engine.
+void ym_next(const char *video);
 void ym_play(uint64_t token);
 void ym_pause(uint64_t token);
 void ym_seek(uint64_t token, int64_t milliseconds);

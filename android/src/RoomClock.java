@@ -117,6 +117,7 @@ final class RoomClock {
         if(justConnected)playback.changed();
     }
     void select(int route){
+        playback.leaveTV();
         playback.route=route;
         playback.db.prefs.edit().putInt("route",route).apply();
         if(route==1){
@@ -127,7 +128,7 @@ final class RoomClock {
         if(playback.db.paired())request(Store.obj("action","status"),null);
     }
     private void apply(JSONObject state){
-        if(playback.route==1)return;
+        if(playback.route==1||playback.tv!=null)return;
         boolean populated=state.optJSONArray("queue")!=null&&state.optJSONArray("queue").length()>0;
         if(!populated){
             if(playback.remote)playback.stopMusic();

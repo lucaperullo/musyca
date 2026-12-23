@@ -9,6 +9,7 @@ class Engine {
     static { System.loadLibrary("musyca"); }
     static native void open(String cache);
     static native void load(long t,String video);
+    static native void next(String video);
     static native void command(long t,int cmd,long ms);
     static native int poll(long t,ByteBuffer data,int[] state);
     static native void report(long t,int generation,long head,long written,long us);
@@ -21,9 +22,12 @@ class Engine {
             catch(Exception e){s.fail(e.getMessage());}
         });
     }
+    static void ready(Playback service){if(!opened){open(service.getCacheDir()+"/playback");opened=true;}}
+    /** The song that probably follows. YouTube makes a guest wait before it sends many songs, counted from
+     * when they were asked for. Asked early, nobody hears it. Null only starts the engine. */
+    static void ahead(Playback service,String video){ready(service);next(video);}
     static void play(Playback service,long token,String video){
-        owner=service;
-        if(!opened){open(service.getCacheDir()+"/playback");opened=true;}
+        owner=service;ready(service);
         load(token,video);
         new Thread(()->output(service,token),"Sound").start();
     }

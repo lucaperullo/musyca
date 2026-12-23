@@ -1,6 +1,7 @@
 //! Musyca's YouTube playback as a small program the app starts and talks to over its pipes, one JSON
 //! object a line. In: `{"do":"load","token":1,"id":"<video>"}`, then `play`, `pause`, `stop`,
-//! `seek` (`"ms"`) for the same token, `volume` (`"level"`, 0 to 1), and `warm` to start up early. Out: `{"token":1,"state":..,
+//! `seek` (`"ms"`) for the same token, `volume` (`"level"`, 0 to 1), `warm` to start up early, and
+//! `next` (`"id"`) for the song that probably follows. Out: `{"token":1,"state":..,
 //! "playing":..,"position":..,"duration":..,"message":..}` with the fields that changed. It ends when
 //! its input closes. Adapted from the YMusicV4 YouTube session, as the phone apps' library is.
 
@@ -121,6 +122,7 @@ impl Session {
         let engine = self.player.clone();
         tokio::spawn(async move {
             let events = out.clone();
+            let mut first = true;
             let heard = engine
                 .listen_player("listen/player/status", move |value| {
                     if let Some(progress) = value.get("progress").filter(|it| it["videoId"].as_str() == Some(&id)) {
@@ -131,8 +133,10 @@ impl Session {
                         }));
                     }
                     if let Some(state) = value.get("state") {
-                        // The last song's farewell arrives after the next one has started loading.
-                        let other = state["videoId"].as_str().is_some_and(|it| !it.is_empty() && it != id);
+                        // The last song's farewell arrives after the next one has started loading, and
+                        // the first word can still be how that song was doing.
+                        let stale = std::mem::take(&mut first) && matches!(state["newState"].as_str(), Some("ready" | "ended"));
+                        let other = stale || state["videoId"].as_str().is_some_and(|it| !it.is_empty() && it != id);
                         if !other {
                             let _ = events.send(json!({
                                 "token": token, "state": state["newState"], "playing": state["playWhenReady"],
@@ -178,6 +182,17 @@ async fn serve(folder: PathBuf, out: Out) {
             // Someone is looking for a song. Being ready before they choose saves them the start-up.
             if session.is_none() {
                 session = Session::boot(&folder, volume).await.ok();
+            }
+            continue;
+        }
+        if command["do"] == "next" {
+            // YouTube makes a guest wait before it sends many songs, counted from when they were asked
+            // for. Asking while another song plays puts that wait where nobody hears it.
+            if let (Some(session), Some(id)) = (&session, command["id"].as_str()) {
+                let (player, log, id) = (session.player.clone(), session.log.clone(), id.to_owned());
+                tokio::spawn(async move {
+                    let _ = timeout(PATIENCE, player.player_preload(&id, &log)).await;
+                });
             }
             continue;
         }

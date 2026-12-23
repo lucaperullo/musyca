@@ -1,68 +1,7 @@
 import AVKit
 import SwiftUI
 
-struct Video: Codable, Identifiable, Hashable {
-  let id: String
-  let title: String
-  let artist: String
-  let art: URL?
-  let length: String
-  var seconds: Double {
-    length.split(separator: ":").compactMap { Double($0) }.reduce(0) { $0 * 60 + $1 }
-  }
-  var musicURL: URL { URL(string: "https://music.youtube.com/watch?v=" + id)! }
-}
-
-// Adapted from YMusicV4 engine-js/src/logic/yt/{ytmusic,musicCommands,musicParse}.ts.
-enum Catalog {
-  typealias Object = [String: Any]
-  private static let guest: URLSession = {
-    let config = URLSessionConfiguration.ephemeral
-    config.httpShouldSetCookies = false
-    config.httpCookieStorage = nil
-    config.urlCredentialStorage = nil
-    return URLSession(configuration: config)
-  }()
-
-  private static func catalog(_ path: String, fields: Object) async throws -> Any {
-    // It refuses the whole question when it doesn't know the country, as with China.
-    let country = Locale.current.region?.identifier ?? "IT"
-    if let answer = try await catalog(path, fields: fields, country: country) { return answer }
-    guard country != "US", let answer = try await catalog(path, fields: fields, country: "US")
-    else { throw HomeError("Music catalogue unavailable.") }
-    return answer
-  }
-
-  /// Nothing when the question itself was refused.
-  private static func catalog(_ path: String, fields: Object, country: String) async throws -> Any? {
-    let version = "1.20260707.12.00"
-    let origin = "https://music.youtube.com"
-    var req = URLRequest(
-      url: URL(string: origin + "/youtubei/v1/" + path + "?prettyPrint=false")!, timeoutInterval: 15
-    )
-    req.httpMethod = "POST"
-    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    req.setValue(origin, forHTTPHeaderField: "Origin")
-    req.setValue("67", forHTTPHeaderField: "X-Youtube-Client-Name")
-    req.setValue(version, forHTTPHeaderField: "X-Youtube-Client-Version")
-    req.setValue(
-      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
-      forHTTPHeaderField: "User-Agent")
-    let client = [
-      "clientName": "WEB_REMIX", "clientVersion": version, "platform": "DESKTOP",
-      "hl": Locale.current.language.languageCode?.identifier ?? "en",
-      "gl": country,
-    ]
-    var data = fields
-    data["context"] = ["client": client]
-    req.httpBody = try JSONSerialization.data(withJSONObject: data)
-    let (body, response) = try await guest.data(for: req)
-    let status = (response as? HTTPURLResponse)?.statusCode
-    if status == 400 { return nil }
-    guard status == 200 else { throw HomeError("Music catalogue unavailable.") }
-    return try JSONSerialization.jsonObject(with: body)
-  }
-
+extension Catalog {
   static func neighbours(of video: Video) async throws -> [Video] {
     let root = try await catalog(
       "next", fields: ["videoId": video.id, "playlistId": "RDAMVM" + video.id, "isAudioOnly": true])
@@ -203,6 +142,24 @@ struct MusicSearch: View {
   @State private var submission = 0
   @State private var immediate = false
   private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+  @AppStorage("podcasts") private var podcasts = false
+  @State private var spokenChosen = false
+  @State private var show: PodcastShow?
+  @State private var podcastsFound = PodcastFound()
+  private var spoken: Bool { podcasts && spokenChosen }
+
+  private var kinds: some View {
+    HStack(spacing: 8) {
+      ForEach([false, true], id: \.self) { kind in
+        Button { spokenChosen = kind } label: {
+          Text(kind ? "Podcasts" : "Songs").font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 16).frame(height: 38)
+            .foregroundStyle(spokenChosen == kind ? Color.white : Color.primary)
+            .background(spokenChosen == kind ? Color.pink : Color.primary.opacity(0.08), in: .capsule)
+        }.buttonStyle(TouchFeedback()).accessibilityAddTraits(spokenChosen == kind ? .isSelected : [])
+      }
+    }
+  }
 
   private func lookup() async {
     let title = term
@@ -261,17 +218,30 @@ struct MusicSearch: View {
     }
   }
   var body: some View {
+    Group {
+      if podcasts, let show {
+        ShowView(library: library, show: show, expanded: $expanded) { self.show = nil }.id(show.id)
+      } else {
+        search
+      }
+    }.onAppear { OnlineAudio.warm() }
+  }
+
+  private var search: some View {
     let results = term.isEmpty ? library.recent.compactMap(\.video) : found
-    ScrollView {
+    return ScrollView {
       LazyVStack(alignment: .leading, spacing: 0) {
         TitleRow(title: "Search") {
-          if busy { ProgressView().padding(.trailing, 8) }
+          if busy && !spoken { ProgressView().padding(.trailing, 8) }
         }
-        SearchBox(query: $query, hint: "Songs or artists on YouTube Music") {
+        SearchBox(query: $query, hint: spoken ? "Shows or episodes on YouTube Music" : "Songs or artists on YouTube Music") {
           immediate = true
           submission += 1
         }.padding(.top, 12)
-        if !results.isEmpty {
+        if podcasts { kinds.padding(.top, 12) }
+        if spoken {
+          PodcastResults(library: library, term: term, submission: submission, expanded: $expanded, open: { show = $0 }, found: $podcastsFound)
+        } else if !results.isEmpty {
           Text(term.isEmpty ? "Recently Played" : "YouTube Music")
             .font(.title2.bold()).padding(.top, 26).padding(.bottom, 9)
           ForEach(results) { video in result(video, results: results) }
@@ -310,6 +280,6 @@ struct MusicSearch: View {
       }.padding(.horizontal, 20).padding(.bottom, 26)
     }.responsiveScroll().scrollDismissesKeyboard(.immediately)
       .pageWash(library.recent.first)
-      .task(id: term + "#" + String(submission)) { await lookup() }
+      .task(id: term + "#" + String(submission) + String(spoken)) { if !spoken { await lookup() } }
   }
 }

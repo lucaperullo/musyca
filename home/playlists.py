@@ -49,6 +49,8 @@ def track(item):
             art = urlparse(label(video["art"], 2048))
             if art.scheme == "https" and (art.hostname or "").endswith((".googleusercontent.com",".ytimg.com",".ggpht.com")):
                 data["art"] = video["art"]
+        if video.get("podcast") is True:
+            data["podcast"] = True
         out["video"] = data
     else:
         check(re.fullmatch(r"([0-9a-f]{64}|nd-[a-zA-Z0-9_-]{1,80})", key))

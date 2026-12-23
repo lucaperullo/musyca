@@ -18,8 +18,22 @@ final class OnlineAudio {
   private var deadline: Task<Void, Never>?
   private var onEvent: ((EngineEvent) -> Void)?
 
-  func load(_ video: Video, event: @escaping (EngineEvent) -> Void) {
-    Self.current = self
+  private static var warmed = false
+
+  /// Asks ahead for the song that probably follows, so YouTube's wait passes while another plays.
+  static func next(_ video: String) {
+    open()
+    ym_next(video)
+  }
+  /// Someone is looking for a song: starting the engine now saves them that part. Once.
+  static func warm() {
+    guard !warmed else { return }
+    warmed = true
+    open()
+    ym_next(nil)
+  }
+
+  private static func open() {
     ym_open(URL.cachesDirectory.appendingPathComponent("YMusicV4").path) { token, value in
       guard let value,
         let result = try? JSONDecoder().decode(
@@ -33,6 +47,11 @@ final class OnlineAudio {
         owner.onEvent?(result)
       }
     }
+  }
+
+  func load(_ video: Video, event: @escaping (EngineEvent) -> Void) {
+    Self.current = self
+    Self.open()
     generation &+= 1
     onEvent = event
     ym_load(generation, video.id)

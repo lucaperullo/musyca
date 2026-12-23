@@ -11,6 +11,7 @@ const readline = require("node:readline");
 const { Readable } = require("node:stream");
 const catalog = require("./catalog.cjs");
 const home = require("./home.cjs");
+const tv = require("./tv.cjs");
 
 const PAGE = "musyca://app/";
 const AUDIO = ["mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "webm"];
@@ -183,6 +184,30 @@ function engine() {
   return core;
 }
 
+// ---- A TV
+
+const near = new Map();
+let remote = null, tries = 0;
+async function leaveTV() {
+  const old = remote;
+  remote = null;
+  tries++;
+  await old?.close();
+}
+/** By its place in the network as this side found it, or by the number its code stood for. */
+async function reachTV({ id, kind, screen }) {
+  await leaveTV();
+  const known = kind === "code" && /^[\w-]{8,200}$/.test(screen) ? { kind, screen } : near.get(id);
+  if (!known) throw new Error("Look for this TV again.");
+  const turn = tries;
+  const next = await tv.connect(known, (event) => {
+    if (turn !== tries) return;
+    if (event.gone) remote = null;
+    window?.webContents.send("tv", event);
+  });
+  if (turn === tries) remote = next; else await next.close();
+}
+
 // ---- What the page may ask for
 
 const calls = {
@@ -190,6 +215,7 @@ const calls = {
     // A page that starts afresh knows nothing of the song before it.
     core?.kill();
     core = null;
+    void leaveTV();
     return { memory, home: home.profile(), platform: trial.MUSYCA_PLATFORM ?? process.platform, test: trial.MUSYCA_TEST ?? null };
   },
   remember(key, value) {
@@ -220,6 +246,22 @@ const calls = {
   },
   search: (text) => catalog.search(String(text).slice(0, 200), language()),
   neighbours: (id) => catalog.neighbours(String(id), language()),
+  podcasts: (text) => catalog.podcasts(String(text).slice(0, 200), language()),
+  show: (id, more) => catalog.show(String(id), more ? String(more) : null, language()),
+  async tvFind() {
+    near.clear();
+    const found = await tv.find();
+    for (const it of found) near.set(it.id, it);
+    return found.map(({ id, name, kind }) => ({ id, name, kind }));
+  },
+  tvLink: (code) => tv.link(String(code)),
+  tvConnect: (it) => reachTV(it),
+  async tvDo(action, ...values) {
+    if (action === "close") return leaveTV();
+    if (!["play", "add", "resume", "pause", "seek", "volume"].includes(action)) throw new Error("Not allowed.");
+    if (!remote) throw new Error("No TV is connected.");
+    await remote[action](...values);
+  },
   lyrics: (song) => catalog.lyrics({ title: String(song.title), artist: String(song.artist), seconds: Number(song.seconds) || 0 }),
   share: (id) => shell.openExternal("https://music.youtube.com/watch?v=" + encodeURIComponent(id)),
   pair: (code) => home.pair(String(code)),
@@ -310,7 +352,7 @@ function open() {
 
 app.on("second-instance", show);
 app.on("activate", show);
-app.on("before-quit", () => { quitting = true; if (writing) keep(); core?.stdin.end(); });
+app.on("before-quit", () => { quitting = true; if (writing) keep(); core?.stdin.end(); void leaveTV(); });
 app.whenReady().then(() => {
   for (const name of ["Songs", "Covers"]) fs.mkdirSync(folder(name), { recursive: true });
   recall();

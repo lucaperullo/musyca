@@ -3,7 +3,7 @@ import { taste } from "./discover";
 import { lines as lay, parse } from "./lyrics";
 import {
   artwork, files, online, reason, shuffled, system,
-  type CoreEvent, type Home, type Playlist, type Room, type Track, type Video, type Word,
+  type CoreEvent, type Home, type Playlist, type Room, type Track, type TV, type TVEvent, type Video, type Word,
 } from "./model";
 
 /** Everything Musyca is doing, in one place. Screens read it through `useApp` and call its methods.
@@ -30,6 +30,8 @@ type Lyrics = { lrc?: string; duration?: number; words?: Word[]; plain?: string 
 const defaults = {
   launchSound: true, showQueue: true, continuous: true, newArtists: false, sharedNotices: true, offlineNotices: true,
   volume: 1, openedBefore: false,
+  /** Search also finds shows and episodes. */
+  podcasts: false,
   /** How the panes look. Solid ones cost the graphics chip nothing. */
   glass: "clear" as "clear" | "frosted" | "solid",
   colours: true, lyricsSize: "medium" as "small" | "medium" | "large", lyricsOnline: true,
@@ -39,6 +41,15 @@ export type Settings = typeof defaults;
 const now = () => performance.now() / 1000;
 /** What a home server may be told about a song: only what the phone apps send. */
 const wire = ({ key, remote, title, artist, ext, seconds, video }: Track) => ({ key, remote: remote ?? undefined, title, artist, ext, seconds, video: video ?? undefined });
+
+/** What to say about a song YouTube won't play, and whether the next one may well work. */
+function trouble(song: Track, code?: string | null, message?: string | null): { title: string; detail: string; passing: boolean; hiccup?: boolean } {
+  const title = `Can’t play “${song.title}”`, said = message?.split("\n")[0].trim();
+  if (/confirm your age/i.test(message ?? "")) return { title, detail: "YouTube only plays it after signing in.", passing: true };
+  if (/\bbot\b/i.test(message ?? "")) return { title: "YouTube wants a sign-in", detail: "It doesn’t trust this connection right now. Try again later.", passing: false };
+  if (["LOGIN_REQUIRED", "UNPLAYABLE", "ERROR"].includes(code ?? "")) return { title, detail: said || "YouTube doesn’t offer it here.", passing: true };
+  return { title, detail: said || "Check your connection, then press play.", passing: false, hiccup: true };
+}
 
 /** Ten quiet seconds. The system's media keys and controls follow a playing element, and YouTube's
  * audio comes from the playback engine instead. */
@@ -90,6 +101,8 @@ class Musyca {
   private loading = false;
   private length = 0;
   failure: string | null = null;
+  /** YouTube makes this song wait, long enough to say so. */
+  waiting = false;
   repeat: Repeat = "off";
   sleep: Sleep = "off";
   practice: [number, number] | null = null;
@@ -99,7 +112,37 @@ class Musyca {
   private spot = { position: 0, at: 0 };
   private deadline = 0;
   private sleeper = 0;
+  private waiter = 0;
+  /** Songs YouTube refused one after another. */
+  private refused = 0;
+  /** The song that already got its second try. */
+  private retried = "";
+  /** What the engine was last asked to prepare. */
+  private asked = { from: "", id: "", at: 0 };
+  /** Where an episode goes on once it plays. */
+  private resumeAt = 0;
+  private episodes: Record<string, number> = {};
+  private noted = 0;
+  /** Finds more songs when the queue runs out. */
+  private source: (() => Promise<Track[]>) | null = null;
+  private refilling = false;
   private looper = 0;
+
+  // ---- A TV
+  /** The TV that plays instead of this computer. */
+  tv: TV | null = null;
+  tvs: TV[] = [];
+  linked: TV[] = [];
+  looking = false;
+  /** The TV that is being connected. */
+  reaching: string | null = null;
+  advert = false;
+  private tvVolume = 1;
+  private tvList: string[] = [];
+  /** The video the TV was told to play, until it says so itself. */
+  private tvWant: string | null = null;
+  private tvFrom: number | null = null;
+  private tvEnd = 0;
 
   // ---- Lyrics
   words: Word[] | null = null;
@@ -136,6 +179,8 @@ class Musyca {
     this.hidden = new Set(memory.hidden as string[]);
     this.lyrics = (memory.lyrics as Record<string, Lyrics>) ?? {};
     this.shifts = (memory.shifts as Record<string, number>) ?? {};
+    this.episodes = (memory.episodes as Record<string, number>) ?? {};
+    this.linked = (memory.tvs as TV[]) ?? [];
     taste.recall(memory.taste);
     this.listen();
     const slim = matchMedia("(max-width: 879px)"), fit = () => this.set({ narrow: slim.matches, peek: false });
@@ -155,7 +200,7 @@ class Musyca {
   show(notice: Omit<Notice, "id">) {
     const id = Date.now() + Math.random();
     this.set({ notice: { id, ...notice } });
-    setTimeout(() => { if (this.notice?.id === id) this.set({ notice: null }); }, notice.run ? 4900 : 3100);
+    setTimeout(() => { if (this.notice?.id === id) this.set({ notice: null }); }, notice.run || notice.icon === "alert" ? 4900 : 3100);
   }
   problem(title: string, error?: unknown) {
     this.show({ title, detail: error === undefined ? undefined : reason(error), icon: "alert" });
@@ -179,7 +224,7 @@ class Musyca {
 
   // ---- What is playing
 
-  get useHome() { return this.online && this.route !== "here"; }
+  get useHome() { return this.online && this.route !== "here" && !this.tv; }
   private get followed(): Track | null {
     return this.useHome && this.room?.queue?.length ? this.roomItems[this.room.currentIndex] ?? null : null;
   }
@@ -194,16 +239,22 @@ class Musyca {
   get elapsed() {
     if (this.shared) return this.room!.position + (this.room!.playing && !this.room!.loading ? now() - this.room!.at : 0);
     if (!this.here) return 0;
-    if (this.stream) return this.spot.position + (this.wanted && !this.loading ? Math.min(now() - this.spot.at, 1.5) : 0);
+    // The engine reports all the time, a TV only when something changes.
+    if (this.stream) return this.spot.position + (this.wanted && !this.loading ? Math.min(now() - this.spot.at, this.tv ? Infinity : 1.5) : 0);
     return this.audio.currentTime;
   }
   private get stream() { return !!this.here?.video; }
-  get volume() { return this.shared ? this.room!.gain : this.settings.volume; }
+  get volume() { return this.shared ? this.room!.gain : this.tv ? this.tvVolume : this.settings.volume; }
+  /** The line under the title: who it is by, or what it waits for. */
+  get byline() { return this.shared || !this.current ? this.current?.artist : this.advert ? "Advert on the TV" : this.waiting ? "Waiting for YouTube…" : this.current.artist; }
   get device() { return this.platform === "win32" ? "PC" : this.platform === "darwin" ? "Mac" : "computer"; }
   playable = (track: Track) => !!track.video || !!track.saved;
 
-  async play(song: Track, list: Track[], open = true) {
+  /** `source` finds what comes after the list. */
+  async play(song: Track, list: Track[], open = true, source: (() => Promise<Track[]>) | null = null) {
     const items = this.resolved(list);
+    if (this.tv && !song.video) return this.problem("Your own files play only here");
+    this.source = source;
     try {
       if (this.useHome && (song.video ? !this.home!.localOnly : !!song.remote)) {
         const from = items.slice(Math.max(0, items.findIndex((it) => it.key === song.key)))
@@ -214,7 +265,7 @@ class Musyca {
         return;
       }
       if (!this.playable(song)) await this.save(song);
-      const queue = this.resolved(items).filter(this.playable);
+      const queue = this.resolved(items).filter((it) => (this.tv ? !!it.video : this.playable(it)));
       const index = queue.findIndex((it) => it.key === song.key);
       if (index < 0) return;
       this.localQueue = queue;
@@ -244,19 +295,25 @@ class Musyca {
     this.load();
   }
 
-  private load() {
+  private load(from = 0) {
     const song = this.localQueue[this.index];
     if (!song) return;
+    this.noteEpisode();
     this.loop(null);
+    this.left = null;
     if (this.sleep === "song" && this.here?.key !== song.key) this.sleep = "off";
     if (this.stream && !song.video) system.core({ do: "stop", token: this.token });
     this.here = song;
+    if (this.retried !== song.key) this.retried = "";
     this.failure = null;
     this.length = song.seconds;
-    this.spot = { position: 0, at: now() };
+    this.resumeAt = from || (song.video?.podcast ? this.episodes[song.video.id] ?? 0 : 0);
+    this.spot = { position: this.resumeAt, at: now() };
     this.wanted = true;
     clearTimeout(this.deadline);
-    if (song.video) {
+    this.wait(!!song.video);
+    if (this.tv) this.cast();
+    else if (song.video) {
       this.audio.pause();
       this.loading = true;
       this.token++;
@@ -278,15 +335,85 @@ class Musyca {
     void system.remember("recent", this.recent);
     this.announce();
     this.emit();
+    void this.refill();
+  }
+  private wait(on: boolean) {
+    clearTimeout(this.waiter);
+    this.waiting = false;
+    if (on) this.waiter = window.setTimeout(() => { if (this.loading && this.wanted) this.set({ waiting: true }); }, 3_000);
   }
 
-  private fail(message: string) {
+  private fail(message: string, title?: string) {
     this.wanted = false;
     this.loading = false;
+    this.wait(false);
     this.quiet.pause();
     system.core({ do: "stop", token: this.token });
-    this.set({ failure: message });
+    // The big player says it under the title. Anywhere else a notice does.
+    if (!this.expanded) this.show({ title: title ?? "Playback stopped", detail: message, icon: "alert" });
+    this.set({ failure: title ? `${title}. ${message}` : message });
     this.announce();
+  }
+  /** YouTube doesn't play this song. The music goes on with the next one, unless that keeps happening. */
+  private refuse(code?: string | null, message?: string | null) {
+    const { title, detail, passing, hiccup } = trouble(this.here!, code, message);
+    // A lost connection, say. Nobody needs to hear of it if a second try works.
+    if (hiccup && this.wanted && this.retried !== this.here!.key) {
+      const at = this.elapsed;
+      this.retried = this.here!.key;
+      system.core({ do: "stop", token: this.token });
+      return this.load(at > 1 ? at : 0);
+    }
+    if (!passing || this.refused >= 5 || this.index + 1 >= this.localQueue.length) return this.fail(detail, title);
+    this.refused++;
+    // Otherwise the engine's first word about the next song is still this refusal.
+    system.core({ do: "stop", token: this.token });
+    this.index++;
+    this.load();
+    this.show({ title, detail, icon: "alert" });
+  }
+
+  /** Asks YouTube for the next song while this one plays. A guest has to wait for many songs, counted
+   * from when they were asked for, and this way nobody hears it. */
+  private ahead() {
+    const next = this.repeat === "song" ? null : this.localQueue[this.index + 1] ?? (this.repeat === "queue" ? this.localQueue[0] : null);
+    if (!next?.video || !this.here || this.tv || this.loading || !this.wanted || this.elapsed < 4) return;
+    const { from, id, at } = this.asked, again = this.length - this.elapsed < 50 && now() - at > 150;
+    if (from === this.here.key && id === next.video.id && !again) return;
+    this.asked = { from: this.here.key, id: next.video.id, at: now() };
+    system.core({ do: "next", id: next.video.id });
+  }
+
+  /** The music goes on: when the queue runs low, its source finds more. */
+  private async refill() {
+    const { source } = this, low = () => this.queue.length - this.position <= 4;
+    if (!source || this.refilling || !low()) return;
+    this.refilling = true;
+    const more = await source().catch(() => []);
+    this.refilling = false;
+    if (this.source !== source || !more.length) return;
+    const known = new Set(this.queue.map((it) => it.key)), fresh = more.filter((it) => !known.has(it.key) && !this.hidden.has(it.key));
+    if (!fresh.length) return;
+    if (this.shared) return void this.control("add", { tracks: fresh.map((it) => (it.video ? wire(it) : { remote: it.remote })) });
+    // It had already come to its end while more was on its way.
+    const over = !!this.here && !this.wanted && !this.failure && this.length > 0 && this.elapsed >= this.length - 0.1;
+    this.append(fresh);
+    if (over) { this.index++; this.load(); }
+  }
+  private append(songs: Track[]) {
+    this.localQueue = [...this.localQueue, ...songs];
+    if (this.tv) for (const { video } of songs) if (video) { this.tvList.push(video.id); void this.toTV("add", video.id); }
+    this.emit();
+  }
+
+  /** Keeps where an episode was left, to go on from there. */
+  private noteEpisode(done = false) {
+    const id = this.here?.video?.podcast && this.here.video.id, at = this.elapsed;
+    if (!id || (this.loading && !done)) return;
+    this.noted = now();
+    const { [id]: _, ...rest } = this.episodes, keep = !done && at > 30 && this.length > 0 && at < this.length * 0.95;
+    this.episodes = keep ? Object.fromEntries([...Object.entries(rest), [id, Math.floor(at)]].slice(-200)) : rest;
+    void system.remember("episodes", this.episodes);
   }
 
   private hear(event: CoreEvent) {
@@ -296,17 +423,24 @@ class Musyca {
     }
     if (!this.stream || event.token !== this.token) return;
     if (event.duration && event.duration > 0) this.length = event.duration / 1000;
-    if (event.position != null && event.position >= 0) {
+    if (event.position != null && event.position >= 0 && !this.resumeAt) {
       // Small delivery jitter must not make the lyrics stutter; a seek jumps at once.
       const heard = event.position / 1000, drift = this.elapsed - heard;
       this.spot = { position: Math.abs(drift) < 0.2 && this.wanted && !this.loading ? heard + drift * 0.85 : heard, at: now() };
     }
-    if (!event.state) return;
+    if (!event.state) {
+      this.ahead();
+      if (this.here?.video?.podcast && now() - this.noted > 10) this.noteEpisode();
+      return;
+    }
     const at = this.elapsed;
     if (event.state === "ready") {
       clearTimeout(this.deadline);
+      this.wait(false);
       this.loading = false;
+      this.refused = 0;
       this.spot = { position: at, at: now() };
+      if (this.resumeAt) { const to = this.resumeAt; this.resumeAt = 0; this.seek(to); return; }
     } else if (event.state === "buffering") {
       this.spot = { position: at, at: now() };
       this.loading = true;
@@ -315,7 +449,7 @@ class Musyca {
       this.ended();
       return;
     } else if (event.state === "error") {
-      this.fail(event.message || `This song couldn’t play${event.code ? ` (${event.code})` : ""}. Press play to try again.`);
+      this.refuse(event.code, event.message);
       return;
     } else return;
     this.announce();
@@ -324,6 +458,7 @@ class Musyca {
 
   private ended() {
     if (this.here && this.length > 40) taste.learn(this.here, "finish");
+    this.noteEpisode(true);
     if (this.sleep === "song") this.sleep = "off";
     else if (this.practice) { this.seek(this.practice[0], true); this.resume(); return; } else if (this.repeat === "song") { this.load(); return; } else if (this.index + 1 < this.localQueue.length || this.repeat === "queue") { void this.next(); return; }
     this.wanted = false;
@@ -335,9 +470,10 @@ class Musyca {
 
   private resume() {
     if (!this.here) return;
+    if (this.left !== null) { const at = this.left; this.left = null; this.load(at); return; }
     if (this.failure || (this.stream && this.length > 0 && this.elapsed >= this.length - 0.1)) { this.load(); return; }
     this.wanted = true;
-    if (this.stream) {
+    if (this.tv) { this.spot.at = now(); void this.toTV("resume"); void this.quiet.play().catch(() => {}); } else if (this.stream) {
       this.spot.at = now();
       system.core({ do: "play", token: this.token });
       void this.quiet.play().catch(() => {});
@@ -352,7 +488,9 @@ class Musyca {
   private pause() {
     this.spot = { position: this.elapsed, at: now() };
     this.wanted = false;
-    if (this.stream) system.core({ do: "pause", token: this.token });
+    this.noteEpisode();
+    if (this.tv) void this.toTV("pause");
+    else if (this.stream) system.core({ do: "pause", token: this.token });
     this.audio.pause();
     this.quiet.pause();
     this.announce();
@@ -378,7 +516,9 @@ class Musyca {
   /** Stops here, for the home server to take over. */
   private stop() {
     if (!this.here) return;
-    if (this.stream) system.core({ do: "stop", token: this.token });
+    this.noteEpisode();
+    this.wait(false);
+    if (this.stream && !this.tv) system.core({ do: "stop", token: this.token });
     this.token++;
     clearTimeout(this.deadline);
     this.audio.pause();
@@ -411,7 +551,9 @@ class Musyca {
     if (!looping && this.practice) this.loop(null);
     if (this.shared) return void this.control("skip", { index: this.position, expected: this.position, offset: Math.floor(target) });
     this.spot = { position: target, at: now() };
-    if (this.stream) system.core({ do: "seek", token: this.token, ms: Math.round(target * 1000) });
+    if (this.left !== null) this.left = target;
+    else if (this.tv) void this.toTV("seek", target);
+    else if (this.stream) system.core({ do: "seek", token: this.token, ms: Math.round(target * 1000) });
     else if (this.here) this.audio.currentTime = target;
     this.announce();
     this.emit();
@@ -420,6 +562,7 @@ class Musyca {
   private volumes = 0;
   setVolume(level: number, done: boolean) {
     if (this.shared) { if (done) void this.control("setGain", { gain: level }); return; }
+    if (this.tv) { this.tvVolume = level; this.emit(); if (done) void this.toTV("volume", level * 100); return; }
     this.settings = { ...this.settings, volume: level };
     this.audio.volume = level;
     // One change a frame is plenty for the engine.
@@ -456,6 +599,146 @@ class Musyca {
     this.emit();
   }
 
+  // ---- A TV plays the video in its own YouTube app, and this is its remote control
+
+  async findTVs() {
+    if (this.looking) return;
+    this.set({ looking: true });
+    const found = await system.tvFind().catch(() => []);
+    this.set({ tvs: found, looking: false });
+  }
+  async linkTV(code: string) {
+    const tv = await system.tvLink(code);
+    this.linked = [tv, ...this.linked.filter((it) => it.id !== tv.id)].slice(0, 12);
+    void system.remember("tvs", this.linked);
+    this.emit();
+    await this.connectTV(tv);
+  }
+  forgetTV(tv: TV) {
+    this.linked = this.linked.filter((it) => it.id !== tv.id);
+    void system.remember("tvs", this.linked);
+    if (this.tv?.id === tv.id) this.leaveTV(); else this.emit();
+  }
+  async connectTV(tv: TV) {
+    if (this.reaching) return;
+    this.set({ reaching: tv.id });
+    try { await system.tvConnect(tv); } catch (error) {
+      this.set({ reaching: null });
+      this.problem(`Couldn’t reach ${tv.name}`, error);
+      return;
+    }
+    const at = this.stream ? this.elapsed : 0, song = this.shared ? null : this.here, playing = this.playing;
+    if (song?.video && !this.tv) system.core({ do: "stop", token: this.token++ });
+    this.audio.pause();
+    this.set({ tv, reaching: null, advert: false });
+    this.show({ title: "Connected", detail: `${tv.name} plays the videos now`, icon: "tv" });
+    if (!song?.video) { if (this.here) this.stop(); this.announce(); this.emit(); return; }
+    this.localQueue = this.localQueue.filter((it) => it.video);
+    this.index = this.localQueue.findIndex((it) => it.key === song.key);
+    if (playing) this.load(at); else { this.spot = { position: at, at: now() }; this.left = at; this.emit(); }
+  }
+  /** The song comes back here, paused where the TV was. */
+  leaveTV(lost = false) {
+    const { tv } = this;
+    if (!tv) return;
+    const at = this.elapsed;
+    clearTimeout(this.tvEnd);
+    this.wait(false);
+    if (!lost) { if (this.wanted) void system.tvDo("pause").catch(() => {}); void system.tvDo("close").catch(() => {}); }
+    this.quiet.pause();
+    this.noteEpisode();
+    this.tv = this.tvWant = null;
+    this.advert = this.wanted = this.loading = false;
+    this.spot = { position: at, at: now() };
+    this.left = this.here ? at : null;
+    if (lost) this.show({ title: `${tv.name} is gone`, detail: "The song waits here where it was.", icon: "alert" });
+    this.announce();
+    this.emit();
+  }
+  /** Where a song that came back from the TV starts here. */
+  private left: number | null = null;
+
+  private async toTV(action: Parameters<typeof system.tvDo>[0], ...values: unknown[]) {
+    try { await system.tvDo(action, ...values); } catch (error) { if (this.tv) this.problem(`${this.tv.name} didn’t do that`, error); }
+  }
+  /** The queue goes to the TV, which plays on by itself even without us. */
+  private cast() {
+    const ids = this.localQueue.flatMap((it) => it.video?.id ?? []), id = this.here!.video!.id;
+    this.audio.pause();
+    clearTimeout(this.tvEnd);
+    this.loading = true;
+    this.advert = false;
+    this.tvList = ids;
+    this.tvWant = id;
+    void this.quiet.play().catch(() => {});
+    void this.toTV("play", ids, this.index, this.resumeAt);
+    this.tvFrom = this.resumeAt;
+    this.spot = { position: this.resumeAt, at: now() };
+    this.resumeAt = 0;
+    setTimeout(() => {
+      if (!this.tv || this.tvWant !== id) return;
+      this.tvWant = null;
+      if (this.loading) this.problem(`${this.tv.name} hasn’t started the video`);
+    }, 12_000);
+  }
+  private hearTV(event: TVEvent) {
+    if (!this.tv) return;
+    if (event.gone) return this.leaveTV(true);
+    if (event.volume !== undefined) this.tvVolume = event.volume / 100;
+    if (event.video && this.tvWant && event.video !== this.tvWant) return this.emit();
+    if (event.video) this.tvWant = null;
+    if (!this.here || this.tvWant) return this.emit();
+    if (event.video && event.video !== this.here.video?.id) {
+      // It went on by itself. What comes next here may have changed since it got its list.
+      clearTimeout(this.tvEnd);
+      const after = this.localQueue[this.index + 1];
+      if (this.sleep === "song" || this.repeat === "song" || (after?.video && after.video.id !== event.video)) {
+        const quiet = this.sleep === "song";
+        this.ended();
+        if (quiet) void this.toTV("pause");
+        return;
+      }
+      const at = this.localQueue.findIndex((it, i) => i > this.index && it.video?.id === event.video);
+      if (at < 0) return this.emit(); // someone else chose this one
+      if (this.length > 40) taste.learn(this.here, "finish");
+      this.noteEpisode(true);
+      this.index = at;
+      this.here = this.localQueue[at];
+      this.length = this.here.seconds;
+      this.spot = { position: 0, at: now() };
+      this.recent = [this.here, ...this.recent.filter((it) => it.key !== this.here!.key)].slice(0, 30);
+      void system.remember("recent", this.recent);
+      void this.refill();
+    }
+    // Before and after an advert the TV still tells the advert's length and time.
+    const told = (event.duration ?? 0) / 1000, whole = this.here.seconds, other = told > 0 && (whole ? Math.abs(told - whole) > Math.max(5, whole * 0.03) : told < 90);
+    if (told && !other) this.length = told;
+    if (event.position !== undefined && !other) {
+      let at = event.position / 1000;
+      if (told && this.tvFrom !== null) {
+        // A TV that already had this video goes on where it was instead.
+        if (Math.abs(at - this.tvFrom) > 5) { at = this.tvFrom; void this.toTV("seek", at); }
+        this.tvFrom = null;
+      }
+      this.spot = { position: at, at: now() };
+    }
+    else if (event.playing !== undefined) this.spot = { position: this.elapsed, at: now() };
+    if (event.advert !== undefined) this.advert = event.advert;
+    if (event.ended) {
+      // It says so between two songs as well, so the last word is what comes in the next seconds.
+      clearTimeout(this.tvEnd);
+      this.tvEnd = window.setTimeout(() => { if (this.tv) this.ended(); }, this.index + 1 < this.localQueue.length ? 5_000 : 600);
+    } else if (event.playing !== undefined) {
+      if (event.playing) clearTimeout(this.tvEnd);
+      this.wanted = event.playing;
+      this.loading = !!event.loading;
+      if (!this.loading) this.wait(false);
+      if (this.wanted) void this.quiet.play().catch(() => {}); else this.quiet.pause();
+    }
+    this.announce();
+    this.emit();
+  }
+
   // ---- The queue
 
   move(from: number, to: number) {
@@ -485,9 +768,10 @@ class Musyca {
   enqueue(song: Track, next: boolean) {
     if (this.shared) return void this.addToRoom([song], next);
     if (!this.here) return void this.play(song, [song], false);
+    if (this.tv && !song.video) return this.problem("Your own files play only here");
     const queue = this.localQueue.filter((it, i) => i <= this.index || it.key !== song.key);
-    queue.splice(next ? this.index + 1 : queue.length, 0, song);
-    this.localQueue = queue;
+    if (!next && queue.length === this.localQueue.length) this.append([song]);
+    else { queue.splice(next ? this.index + 1 : queue.length, 0, song); this.localQueue = queue; }
     this.show({ title: next ? "Playing next" : "Added to queue", detail: song.title, icon: "queue", cover: song });
   }
 
@@ -672,6 +956,7 @@ class Musyca {
     if (old && this.settings.sharedNotices && !this.roomBusy && value.tracks && old.tracks && value.tracks.length > old.tracks.length)
       this.show({ title: "Added to shared queue", detail: value.tracks.at(-1)!.title, cover: value.tracks.at(-1) });
     if (this.shared && this.here) this.stop();
+    if (this.shared) void this.refill();
     this.announce();
     this.emit();
     if (this.shared && (value.cueVersion ?? 0) > this.cueVersion) void this.readCues(value.cueVersion ?? 0);
@@ -692,6 +977,7 @@ class Musyca {
     this.show({ title: next ? "Playing next at home" : "Added at home", detail: items[0].title, cover: items[0] });
   }
   select(route: Route) {
+    this.leaveTV();
     this.route = route;
     if (this.shared && this.here) this.stop();
     this.announce();
@@ -731,7 +1017,8 @@ class Musyca {
     this.untimed = known?.plain ?? null;
     this.useWords(known?.words ?? (known?.lrc ? parse(known.lrc, known.duration ?? song!.seconds) : null));
     this.emit();
-    if (song && !known) void this.find(song, key);
+    if (song?.video?.podcast) this.set({ lyricFailure: "Episodes have no lyrics." });
+    else if (song && !known) void this.find(song, key);
   }
   private async find(song: Track, key: string) {
     if (!this.settings.lyricsOnline) return this.set({ lyricFailure: "Looking for lyrics online is off in Settings." });
@@ -799,6 +1086,7 @@ class Musyca {
     this.quiet.src = silence();
     this.quiet.loop = true;
     system.onCore((event) => this.hear(event));
+    system.onTV((event) => this.hearTV(event));
     system.onCommand((action) => { if (action === "toggle") this.toggle(); else if (action === "next") void this.next(); else void this.previous(); });
     system.onImporting((done, all) => this.set({ busy: `Importing ${Math.min(done + 1, all)} of ${all}` }));
     this.audio.addEventListener("ended", () => { if (!this.stream) this.ended(); });
@@ -825,7 +1113,7 @@ class Musyca {
     // Music at home makes no sound here, and the media keys follow what does.
     if (this.shared) { if (this.playing) void this.quiet.play().catch(() => {}); else this.quiet.pause(); }
     if (this.duration > 0) session.setPositionState({ duration: this.duration, position: Math.min(this.elapsed, this.duration), playbackRate: 1 });
-    system.playing(this.playing && !this.shared, song?.title);
+    system.playing(this.playing && !this.shared && !this.tv, song?.title);
   }
 
   playOnline(video: Video, results: Video[]) { return this.play(online(video), results.map(online)); }

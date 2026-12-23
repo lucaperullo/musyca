@@ -5,7 +5,7 @@
 const VERSION = "1.20260707.12.00";
 const ORIGIN = "https://music.youtube.com";
 const AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
-const VIDEO = /^[A-Za-z0-9_-]{11}$/;
+const VIDEO = /^[A-Za-z0-9_-]{11}$/, SHOW = /^MPSP[A-Za-z0-9_-]{8,80}$/;
 
 /** The language and country to ask in, then what to fall back to. The catalogue refuses the whole
  * question when it doesn't know one of them, as with "zh-Hans-CN", "es-419" or the "C" of a bare Linux. */
@@ -16,7 +16,7 @@ function places(locale) {
   return [[language, country], [language, "US"], ["en", "US"]].filter(([hl, gl], i, all) => i === all.findIndex((it) => it[0] === hl && it[1] === gl));
 }
 
-async function catalog(path, fields, locale) {
+async function catalog(path, fields, locale = "en-US") {
   let answer;
   for (const place of places(locale)) {
     answer = await ask(path, fields, place);
@@ -27,7 +27,7 @@ async function catalog(path, fields, locale) {
 }
 
 function ask(path, fields, [hl, gl]) {
-  return fetch(`${ORIGIN}/youtubei/v1/${path}?prettyPrint=false`, {
+  return fetch(`${ORIGIN}/youtubei/v1/${path}${path.includes("?") ? "&" : "?"}prettyPrint=false`, {
     method: "POST",
     credentials: "omit",
     signal: AbortSignal.timeout(15_000),
@@ -85,6 +85,60 @@ async function neighbours(id, locale) {
   return [...found.values()];
 }
 
+// ---- Podcasts
+
+const words = (column) => (column?.musicResponsiveListItemFlexColumnRenderer?.text?.runs ?? []).map((run) => run.text).filter(Boolean);
+const cover = (row) => picture(row.thumbnail?.musicThumbnailRenderer?.thumbnail);
+const once = (list) => [...new Map(list.map((it) => [it.id, it])).values()];
+
+/** Shows and single episodes about `text`. */
+async function podcasts(text, locale) {
+  const [shows, episodes] = await Promise.all(["Q", "I"].map((kind) =>
+    catalog("search", { query: text, params: `EgWKAQJ${kind}AWoKEAkQBRAKEAMQBA%3D%3D` }, locale)));
+  return {
+    shows: once([...rows(shows, "musicResponsiveListItemRenderer")].flatMap((row) => {
+      const id = row.navigationEndpoint?.browseEndpoint?.browseId, [name] = words(row.flexColumns?.[0]);
+      return name && SHOW.test(id ?? "") ? [{ id, name, by: words(row.flexColumns[1]).join(""), art: cover(row) }] : [];
+    })),
+    episodes: once([...rows(episodes, "musicResponsiveListItemRenderer")].flatMap((row) => {
+      const id = row.playlistItemData?.videoId, [title] = words(row.flexColumns?.[0]), about = words(row.flexColumns?.[1]);
+      return title && VIDEO.test(id ?? "") ? [{ id, title, artist: about.at(-1) ?? "Podcast", length: "", art: cover(row), podcast: true }] : [];
+    })),
+  };
+}
+
+/** "1 hr 3 min" as "1:03:00", in whatever language it comes. The number that is neither hours nor seconds is minutes. */
+function clock(text = "") {
+  let h = 0, m = 0, s = 0;
+  for (const [, number, unit] of text.normalize("NFC").replace("שעתיים", "2 שע").matchAll(/(\d+)\s*([^\d\s]*)/g)) {
+    if (/^(h|or|st|u|t|g(?!iâ)|sa|ó|ч|г|ώ|時|时|小|시|ช|घं|س|שע)/iu.test(unit)) h = Number(number);
+    else if (/^(s|mp|giâ|с|δ|秒|초|วิ|से|ث|שנ)/iu.test(unit)) s = Number(number);
+    else m = Number(number);
+  }
+  const two = (it) => String(it).padStart(2, "0");
+  return h ? `${h}:${two(m)}:${two(s)}` : m || s ? `${m}:${two(s)}` : "";
+}
+
+/** A show with its episodes, newest first, and where the next ones are. */
+async function show(id, more, locale) {
+  if (!SHOW.test(id)) throw new Error("Unknown show.");
+  const page = more && encodeURIComponent(more);
+  const root = await catalog(page ? `browse?ctoken=${page}&continuation=${page}&type=next` : "browse", page ? {} : { browseId: id }, locale);
+  const head = rows(root, "musicResponsiveHeaderRenderer").next().value, name = head?.title?.runs?.[0]?.text ?? "";
+  return {
+    name, by: head?.straplineTextOne?.runs?.map((run) => run.text).join("") ?? "", art: head && cover(head),
+    more: rows(root, "nextContinuationData").next().value?.continuation ?? null,
+    episodes: once([...rows(root, "musicMultiRowListItemRenderer")].flatMap((row) => {
+      const video = row.onTap?.watchEndpoint?.videoId, title = row.title?.runs?.[0]?.text;
+      if (!title || !VIDEO.test(video ?? "")) return [];
+      return [{
+        id: video, title, artist: name, length: clock(row.playbackProgress?.musicPlaybackProgressRenderer?.durationText?.runs?.at(-1)?.text),
+        date: row.subtitle?.runs?.at(-1)?.text ?? "", art: cover(row), podcast: true,
+      }];
+    })),
+  };
+}
+
 /** The best timed lyrics for a song, as LRC text, or null. */
 async function lyrics({ title, artist, seconds }) {
   const ask = async (query) => {
@@ -106,4 +160,4 @@ async function lyrics({ title, artist, seconds }) {
   return { lrc: best.syncedLyrics, duration: best.duration ?? seconds };
 }
 
-module.exports = { search, neighbours, lyrics };
+module.exports = { search, neighbours, podcasts, show, lyrics };

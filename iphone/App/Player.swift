@@ -8,20 +8,60 @@ enum MediaKey { case play, pause, toggle, next, previous, seek(Double) }
 final class Player: ObservableObject {
   /// What a media key does, wherever the music plays
   var pressed: ((MediaKey) -> Void)?
-  @Published private(set) var current: Track?
-  @Published private(set) var playing = false
-  private(set) var elapsed = 0.0
-  @Published private(set) var duration = 0.0
+  @Published var current: Track?
+  @Published var playing = false
+  var elapsed = 0.0
+  @Published var duration = 0.0
   @Published var error: String?
-  @Published private(set) var buffering = false
-  @Published private(set) var streamError: String?
-  private let stream = OnlineAudio()
+  @Published var buffering = false
+  /// Why the last song stopped. Said by the big player when it is open, by a notice otherwise.
+  @Published var streamError: String?
+  /// The big player is open
+  var covered = false
+  /// A song has waited long for its first sound
+  @Published private(set) var waiting = false
+  private var waitingTask: Task<Void, Never>?
+  /// Songs YouTube refused one after another
+  private var refused = 0
+  /// The song that already got its second try
+  private var retried = ""
+  private var asked = ""
+  private var askedAt = 0.0
+  private var readyAt: Double?
+  /// Where the song goes on once it can
+  private var resumeAt: Double?
+  private(set) var lastNoted = 0.0
+  private let places = EpisodePlaces()
+  /// The queue was replaced, or a song of it changed. Discover listens.
+  var replaced: (() -> Void)?
+  var moved: (() -> Void)?
+  /// The queue ran to its end with nothing to follow
+  private var ranOut = false
+
+  // A TV plays the video in its own YouTube app and this is its remote control. See TVRemote.swift.
+  @Published var television: TVDevice?
+  @Published var reaching: String?
+  @Published var tvVolume = 0.5
+  @Published var advert = false
+  var session: TVSession?
+  /// Which connection is the current one. Another's late words are ignored.
+  var tvTurn = UUID()
+  /// The video the TV was last asked for, until it says it has it
+  var tvWant: String?
+  var tvEnd: Task<Void, Never>?
+  /// Where the TV was asked to start, until it has said where it is
+  var tvFrom: Double?
+  /// A song that came back from the TV waits here, paused at this second
+  var held: Double?
+
+  let stream = OnlineAudio()
   var trackChanged: ((Track?, UInt64) -> Void)?
-  @Published private(set) var lyricLatency = 0.0
-  @Published private(set) var outputKind = "phone"
-  private var lastProgress = ProcessInfo.processInfo.systemUptime
+  @Published var lyricLatency = 0.0
+  @Published var outputKind = "phone"
+  var lastProgress = ProcessInfo.processInfo.systemUptime
   private var lyricCorrection = 0.0
   var lyricPosition: Double {
+    if television != nil { return position }
     guard isOnline && playing && !buffering else { return elapsed }
     let age = max(0, ProcessInfo.processInfo.systemUptime - lastProgress)
     return position + lyricCorrection * max(0, 1 - age / 0.35)
@@ -38,10 +78,13 @@ final class Player: ObservableObject {
       return seconds.isFinite ? max(seconds, 0) : elapsed
     }
     guard playing, !buffering else { return elapsed }
-    return elapsed + min(0.35, max(0, ProcessInfo.processInfo.systemUptime - lastProgress))
+    let age = max(0, ProcessInfo.processInfo.systemUptime - lastProgress)
+    // A TV says where it is now and then; the song runs on in between, but not under an advert.
+    if television != nil { return advert ? elapsed : min(duration > 0 ? duration : .infinity, elapsed + age) }
+    return elapsed + min(0.35, age)
   }
-  private let audio = AVPlayer()
-  @Published var queue: [Track] = []
+  let audio = AVPlayer()
+  @Published var queue: [Track] = [] { didSet { moved?() } }
   @Published var repeatMode: RepeatMode = .off
   @Published var sleepMode: SleepMode = .off
   @Published var practiceLine: Range<Double>?
@@ -49,7 +92,7 @@ final class Player: ObservableObject {
   var sleepTask: Task<Void, Never>?
   var practiceTask: Task<Void, Never>?
   var noticeTask: Task<Void, Never>?
-  private(set) var index = 0
+  var index = 0
   private var clock: Any?
   private var status: NSKeyValueObservation?
   private var state: NSKeyValueObservation?
@@ -89,7 +132,7 @@ final class Player: ObservableObject {
         let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
         let options = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
         MainActor.assumeIsolated {
-          guard let self else { return }
+          guard let self, self.television == nil else { return }
           if type == AVAudioSession.InterruptionType.began.rawValue {
             self.resumeAfterInterruption = self.playing
             self.pause()
@@ -108,7 +151,7 @@ final class Player: ObservableObject {
         let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
         MainActor.assumeIsolated {
           self?.updateOutput()
-          if raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+          if raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue && self?.television == nil {
             self?.pause()
           }
         }
@@ -134,9 +177,24 @@ final class Player: ObservableObject {
   }
 
   func play(_ song: Track, in list: [Track]) {
+    var list = list
+    if television != nil {
+      guard song.video != nil else { return refuseFile() }
+      list = list.filter { $0.video != nil }
+    }
+    refused = 0
+    replaced?()
     queue = list
     index = list.firstIndex(of: song) ?? 0
     load()
+  }
+
+  /// Songs found while the queue was running out. Plays on if it had already ended.
+  func append(_ songs: [Track]) {
+    let over = ranOut && !playing && current != nil && index == queue.count - 1
+    queue += songs
+    if television != nil { for id in songs.compactMap({ $0.video?.id }) { tell(session?.add(id)) } }
+    if over && !songs.isEmpty { next() }
   }
 
   func next() {
@@ -160,7 +218,13 @@ final class Player: ObservableObject {
   }
 
   func pause() {
-    if isOnline {
+    noteEpisode()
+    if television != nil {
+      elapsed = position
+      playing = false
+      tell(session?.pause())
+      publish()
+    } else if isOnline {
       waitingForPlay = false
       elapsed = position
       playing = false
@@ -178,7 +242,12 @@ final class Player: ObservableObject {
     }
   }
 
-  private func updateOutput() {
+  func updateOutput() {
+    guard television == nil else {
+      outputKind = "tv"
+      lyricLatency = 0
+      return
+    }
     // MSE subtracts the AudioQueue buffers, but audio can still be in transit to the output.
     let session = AVAudioSession.sharedInstance()
     let port = session.currentRoute.outputs.first?.portType
@@ -199,6 +268,15 @@ final class Player: ObservableObject {
   }
 
   func stop() {
+    noteEpisode()
+    if television != nil { tell(session?.pause()) }
+    tvEnd?.cancel()
+    tvWant = nil
+    held = nil
+    resumeAt = nil
+    advert = false
+    wait(false)
+    replaced?()
     practice(nil)
     setSleep(.off)
     noticeTask?.cancel()
@@ -223,6 +301,16 @@ final class Player: ObservableObject {
 
   func resume() {
     guard current != nil else { return }
+    ranOut = false
+    if let at = held { return load(from: at) }
+    if television != nil {
+      if streamError != nil || (duration > 0 && elapsed >= duration - 0.1) { return load() }
+      playing = true
+      lastProgress = ProcessInfo.processInfo.systemUptime
+      tell(session?.resume())
+      publish()
+      return
+    }
     if isOnline {
       if streamError != nil || (duration > 0 && elapsed >= duration - 0.1) {
         load()
@@ -235,7 +323,7 @@ final class Player: ObservableObject {
         playing = true
         lastProgress = ProcessInfo.processInfo.systemUptime
         publish()
-      } catch { streamError = error.localizedDescription }
+      } catch { fail(error.localizedDescription) }
       return
     }
     if audio.currentItem?.status == .failed {
@@ -254,7 +342,12 @@ final class Player: ObservableObject {
     objectWillChange.send()
     lyricCorrection = 0
     elapsed = seconds
-    if isOnline {
+    if held != nil {
+      held = seconds
+    } else if television != nil {
+      lastProgress = ProcessInfo.processInfo.systemUptime
+      tell(session?.seek(seconds))
+    } else if isOnline {
       lastProgress = ProcessInfo.processInfo.systemUptime
       stream.seek(seconds)
     } else {
@@ -263,9 +356,16 @@ final class Player: ObservableObject {
     publish()
   }
 
-  private func load() {
+  /// `from`: where to start, for a song that goes on where it was left.
+  func load(from: Double? = nil) {
     guard queue.indices.contains(index) else { return }
+    noteEpisode()
+    held = nil
+    ranOut = false
+    readyAt = nil
     let song = queue[index]
+    if retried != song.id { retried = "" }
+    resumeAt = from ?? (song.video?.podcast == true ? places.place(song.video!.id) : nil)
     practice(nil)
     if sleepMode == .afterSong && current?.id != song.id { setSleep(.off) }
     finishLoading()
@@ -275,12 +375,14 @@ final class Player: ObservableObject {
     buffering = false
     lyricCorrection = 0
     lastPublished = -1
-    isOnline = song.video != nil && !song.travelCopy
-    current = song
-    elapsed = 0
-    duration = 0
-    info = [MPMediaItemPropertyTitle: song.title, MPMediaItemPropertyArtist: song.artist]
-    publishArtwork(song)
+    isOnline = song.video != nil && (television != nil || !song.travelCopy)
+    begin(song)
+    wait(isOnline)
+    moved?()
+    if television != nil, let video = song.video {
+      cast(song, video: video)
+      return
+    }
     if isOnline, let video = song.video {
       audio.pause()
       audio.replaceCurrentItem(with: nil)
@@ -312,12 +414,114 @@ final class Player: ObservableObject {
       }
     }
     audio.replaceCurrentItem(with: item)
+    if let at = resumeAt {
+      resumeAt = nil
+      seek(at)
+    }
     publish()
     resume()
   }
 
-  private func finishedSong() {
+  private func begin(_ song: Track) {
+    current = song
+    elapsed = 0
+    duration = 0
+    info = [MPMediaItemPropertyTitle: song.title, MPMediaItemPropertyArtist: song.artist]
+    publishArtwork(song)
+  }
+
+  /// The TV went on by itself to a song further down.
+  func follow(_ position: Int) {
+    index = position
+    let song = queue[position]
+    begin(song)
+    duration = song.seconds
+    lastProgress = ProcessInfo.processInfo.systemUptime
+    trackChanged?(song, 0)
+    moved?()
+    publish()
+  }
+
+  private func wait(_ on: Bool) {
+    waitingTask?.cancel()
+    if waiting { waiting = false }
+    guard on else { return }
+    waitingTask = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(3)) } catch { return }
+      guard let self, self.buffering, self.playing else { return }
+      self.waiting = true
+    }
+  }
+  /// Where the song about to play goes on, told once.
+  func resumeFromHere() -> Double {
+    defer { resumeAt = nil }
+    return resumeAt ?? 0
+  }
+  func heardFromTV(loading: Bool) {
+    if !loading { wait(false) }
+  }
+
+  /// Remembers where an episode is, once it has been heard.
+  func noteEpisode(done: Bool = false) {
+    guard let video = current?.video, video.podcast == true else { return }
+    if done {
+      places.forget(video.id)
+    } else if held == nil && (television != nil ? !buffering && tvWant == nil : readyAt != nil) {
+      lastNoted = ProcessInfo.processInfo.systemUptime
+      places.note(video.id, at: position, of: duration)
+    }
+  }
+
+  private var following: Track? {
+    if repeatMode == .song { return nil }
+    if queue.indices.contains(index + 1) { return queue[index + 1] }
+    return repeatMode == .queue ? queue.first : nil
+  }
+
+  /// Asks for the next song 4 s into this one, and again near its end if that answer has gone stale.
+  private func ahead() {
+    let now = ProcessInfo.processInfo.systemUptime
+    guard television == nil, isOnline, playing, !buffering, let readyAt, now - readyAt >= 4,
+      let current, let next = following, let video = next.video, next.id != current.id, !next.travelCopy
+    else { return }
+    let pair = current.id + ">" + video.id
+    let stale = duration > 0 && duration - elapsed <= 50 && now - askedAt > 150
+    guard pair != asked || stale else { return }
+    asked = pair
+    askedAt = now
+    OnlineAudio.next(video.id)
+  }
+
+  private func fail(_ text: String) {
+    wait(false)
+    streamError = text
+    if !covered { show(MusicNotice(title: "Playback stopped", detail: text, icon: MusicNotice.warning)) }
+  }
+
+  /// The engine can't play it. The music goes on with the next one, unless that keeps happening.
+  private func refuse(_ code: String?, _ message: String?, wanted: Bool) {
+    guard let song = current else { return }
+    let trouble = PlayTrouble(song: song.title, code: code, message: message)
+    if trouble.hiccup && wanted && retried != song.id {
+      retried = song.id
+      return load(from: elapsed > 1 ? elapsed : nil)
+    }
+    let notice = MusicNotice(title: trouble.title, detail: trouble.detail, icon: MusicNotice.warning)
+    let more = queue.indices.contains(index + 1) || (repeatMode == .queue && queue.count > 1)
+    if trouble.goesOn && more && refused < 5 && sleepMode != .afterSong {
+      refused += 1
+      next()
+      show(notice)
+    } else {
+      streamError = trouble.title + ". " + trouble.detail
+      if !covered { show(notice) }
+      publish()
+    }
+  }
+
+  func finishedSong() {
     if let track=current, duration>40, elapsed>duration*0.8 { DiscoveryTaste.learn(track,.finish) }
+    noteEpisode(done: true)
     if sleepMode == .afterSong {
       setSleep(.off)
     } else if let region = practiceLine {
@@ -330,6 +534,8 @@ final class Player: ObservableObject {
     } else if index + 1 < queue.count || repeatMode == .queue {
       next()
       return
+    } else {
+      ranOut = true
     }
     pause()
     if !isOnline { seek(0) }
@@ -356,7 +562,7 @@ final class Player: ObservableObject {
     duration = video.seconds
     do { try activateAudio() } catch {
       playing = false
-      streamError = error.localizedDescription
+      fail(error.localizedDescription)
       return
     }
     loadingTask = UIApplication.shared.beginBackgroundTask(withName: "Load song") { [weak self] in
@@ -365,6 +571,7 @@ final class Player: ObservableObject {
     waitingForPlay = true
     buffering = true
     playing = true
+    if let resumeAt { elapsed = resumeAt }
     publish()
     stream.load(video) { [weak self] event in
       guard let self, self.current?.id == song.id else { return }
@@ -375,7 +582,7 @@ final class Player: ObservableObject {
 
   private func applyStreamEvent(_ event: EngineEvent) {
     if let ms = event.duration, ms > 0, duration != ms / 1000 { duration = ms / 1000 }
-    if let ms = event.position, ms >= 0 {
+    if let ms = event.position, ms >= 0, resumeAt == nil {
       // Ease small delivery jitter between progress events. A seek or track change jumps immediately.
       let drift = lyricPosition - ms / 1000
       lyricCorrection = abs(drift) < 0.2 && !buffering && playing ? drift : 0
@@ -388,17 +595,25 @@ final class Player: ObservableObject {
       finishLoading()
       buffering = false
       playing = waitingForPlay && (event.playing ?? true)
+      wait(false)
+      refused = 0
+      if readyAt == nil { readyAt = ProcessInfo.processInfo.systemUptime }
+      if let at = resumeAt {
+        resumeAt = nil
+        seek(at)
+      }
     case "buffering":
       lyricCorrection = 0
       buffering = true
       playing = waitingForPlay
     case "error":
+      let wanted = playing
       finishLoading()
+      wait(false)
       playing = false
       buffering = false
-      streamError =
-        event.message ?? "This song couldn’t play (\(event.code ?? "YMusic")). Tap play to retry."
       stream.stop()
+      refuse(event.code, event.message, wanted: wanted)
     case "ended":
       finishLoading()
       playing = false
@@ -414,15 +629,17 @@ final class Player: ObservableObject {
     let second = Int(elapsed)
     if event.state != nil || second != lastPublished {
       lastPublished = second
+      ahead()
+      if ProcessInfo.processInfo.systemUptime - lastNoted > 10 { noteEpisode() }
       publish()
     }
   }
 
-  private func publish() {
+  func publish() {
     guard current != nil else { return }
     info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
     info[MPNowPlayingInfoPropertyPlaybackRate] =
-      isOnline ? (playing && !buffering ? Float(1) : Float(0)) : audio.rate
+      isOnline ? (playing && !buffering && !advert ? Float(1) : Float(0)) : audio.rate
     if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
     MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     #if targetEnvironment(macCatalyst)

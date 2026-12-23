@@ -10,7 +10,11 @@ Free and open source, for Mac, Windows, Linux, iPhone and Android.</p>
 - **Your files and YouTube Music together.** Search plays the song without the video, and nobody has to
   sign in. Your own files play without internet.
 - **Lyrics that fill in as the song goes.** Loop a line, shift the timing, or bring your own `.lrc` file.
-- **Discover.** Asks YouTube Music for songs like the ones you love, and learns from the ones you skip.
+- **Discover.** Asks YouTube Music for songs like the ones you love, learns from the ones you skip, and
+  goes on for as long as you listen.
+- **On your TV.** Send the video to a smart TV in the same Wi-Fi. It plays in the TV's own YouTube app, and
+  Musyca is the remote control.
+- **Podcasts, if you want them.** Turn them on in Settings, and Search finds shows and episodes too.
 - **A shared queue at home, if you want one.** Run [Musyca Home](home/README.md) on a computer and everyone
   picks the next song.
 - **Real glass.** On Windows and Linux every pane is
@@ -36,7 +40,7 @@ Musyca is not made or approved by YouTube or Google. It streams songs through it
 notes](TERMS.md), and decide for yourself.
 
 The first song can take a while to start. YouTube sometimes tells guests to wait about 15 seconds, and
-Musyca does.
+Musyca does. It asks for the songs after it early, so they follow without a pause.
 
 ## Build it
 
