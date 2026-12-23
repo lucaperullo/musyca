@@ -202,6 +202,8 @@ footer { border-top: 1px solid var(--hair); margin: 0 var(--edge); padding: 1.75
   .line-up { padding: 0 0 26%; width: calc(100% - 2.5rem); }
   .phone { width: 30%; } .phone.left { left: 12%; } .phone.right { right: 12%; }
 }
+/* On the narrowest phones the download needs the room. The page links to the source further down as well. */
+@media (max-width: 26rem) { .bar nav a[href^=http] { display: none !important; } }
 @media (hover: none) { .screen:not(.aside) .use span { opacity: 1; transform: none; } .use { place-items: end center; padding-bottom: 5.5rem; } }
 
 /* A phone on its side */
