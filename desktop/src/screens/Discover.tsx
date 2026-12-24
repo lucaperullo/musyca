@@ -27,14 +27,15 @@ class Feed {
     return this.growing;
   }
   private async find(): Promise<Track[]> {
+    app.weigh();
     const { from, focus, newOnly } = this, all = from === "all", previous = new Set(this.picks.slice(-30).map((pick) => pick.track.key));
-    const groups = lists().filter((it) => all || it.id === from).map((list) => list.tracks.filter((it) => !list.picks.includes(it.key)).flatMap((it) => it.video ?? []));
+    const groups = lists().filter((it) => all || it.id === from).map((list) => list.tracks.filter((it) => !list.picks.includes(it.key) && !app.unwelcome(it)).flatMap((it) => it.video ?? []));
     const base = anchors(all || from === "hearts" ? heartVideos() : [], groups, focus);
     const known = [...app.favourites, ...app.recent, ...app.tracks, ...app.playlists.flatMap((list) => list.tracks)], skip = new Set([...app.hidden, ...known.map((it) => it.key)]);
-    let batch = this.reserve.filter((pick) => !skip.has(pick.track.key)), sources: Video[] = [], problem: string | null = null;
+    let batch = this.reserve.filter((pick) => !skip.has(pick.track.key) && !app.unwelcome(pick.track)), sources: Video[] = [], problem: string | null = null;
     // One more round of radio if the first only brings back songs already here.
     for (let i = 0; i < 2 && !batch.length; i++) {
-      const found = await stations(continuation(base, this.picks, app.hidden, this.used));
+      const found = await stations(continuation(base, this.picks, app.unwelcome, this.used));
       if (!found.length) { problem = "Can’t reach the music catalogue. Your mix is still here."; break; }
       sources = [...sources, ...found.map(([seed]) => seed)];
       sources.forEach((seed) => this.used.add(seed.id));
@@ -60,7 +61,7 @@ export function Discover() {
   const key = `${active}/${settings.newArtists}/${round}`;
   if (ready && feed.key !== key) feed = new Feed(key, active, settings.newArtists, focus);
   const mine = feed, { loading } = mine;
-  const shown = mine.picks.filter((pick) => !hidden.has(pick.track.key)), songs = shown.map((pick) => pick.track), first = songs.slice(0, 15);
+  const shown = mine.picks.filter((pick) => !app.unwelcome(pick.track)), songs = shown.map((pick) => pick.track), first = songs.slice(0, 15);
 
   useEffect(() => { if (ready && !mine.picks.length) void mine.more(); }, [mine, ready]);
   useEffect(() => {
@@ -96,10 +97,9 @@ export function Discover() {
             : <Empty icon="queue" title="Try another mix" action={<Button className="pill" onClick={() => again()}>Refresh</Button>}>{mine.problem ?? "Try another playlist or heart more songs to widen your mix."}</Empty>) : <>
             <p className="hint">{settings.continuous ? "Keep scrolling, or just keep listening. Saving keeps the first 15." : "Choose More like this in ••• to tune your next picks."}</p>
             <PlayActions songs={songs} start={play} />
-            <div className="rows">{shown.map((pick) => <Row key={pick.track.key} song={pick.track} onPlay={() => play(pick.track, songs)} note={<p className="why"><Icon name="sparkles" size={12} />{why(pick)}</p>} menu={() => [
+            <div className="rows">{shown.map((pick) => <Row key={pick.track.key} song={pick.track} onPlay={() => play(pick.track, songs)} thumb note={<p className="why"><Icon name="sparkles" size={12} />{why(pick)}</p>} menu={() => [
               ...songActions(pick.track), "line",
               { label: "More like this", icon: "wave", run: () => again(() => { taste.learn(pick.track, "more"); focus = pick.track.video!; }) },
-              { label: "Not for me", icon: "less", run: () => app.hide(pick.track) },
             ]} />)}</div>
             <div className="foot" ref={foot}>
               {mine.problem && <p>{mine.problem}</p>}

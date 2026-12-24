@@ -267,6 +267,8 @@ h2.over { padding: 26px 0 9px; }
 .line time { font-size: 10.5px; color: var(--dim); padding: 0 4px 0 10px; }
 .more { color: var(--dim); }
 .heart.liked { color: var(--pink); }
+.thumb { color: var(--dim); }
+.thumb.on { color: #fff; }
 .heart.liked svg { animation: beat .36s var(--ease); }
 @keyframes beat { 30% { transform: scale(1.28); } }
 .pick { color: var(--pink); padding: 0 4px; }
@@ -348,6 +350,7 @@ h2.over { padding: 26px 0 9px; }
 .transport { display: flex; align-items: center; gap: 7px; }
 .bar .icon { width: 34px; height: 40px; }
 .bar .heart { width: 38px !important; }
+.bar .thumb { margin-left: -12px; }
 .play { border-radius: 50%; background: #fff; color: #000; flex: none; }
 .rail { flex: 1; min-width: 90px; margin: 0 6px; border-radius: 6px; touch-action: none; }
 .rail > div { height: 33px; display: flex; align-items: center; }
@@ -362,7 +365,7 @@ h2.over { padding: 26px 0 9px; }
 .slider::-webkit-slider-runnable-track { height: 5px; border-radius: 9px; background: linear-gradient(90deg, var(--fill) calc(var(--part) * 100%), rgb(255 255 255 / .16) 0); }
 .slider::-webkit-slider-thumb { appearance: none; width: 20px; height: 15px; margin-top: -5px; border-radius: 9px; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / .3); }
 @media (max-width: 964px) { .bar .volume { display: none; } }
-@media (max-width: 799px) { .bar { gap: 5px; } }
+@media (max-width: 799px) { .bar { gap: 5px; } .bar .thumb { display: none; } }
 @media (max-width: 649px) { .bar .rail { display: none; } .bar > .song { flex: 1; } }
 @media (max-width: 519px) { .bar .heart { display: none; } }
 @media (max-width: 459px) { .bar [aria-label="Expand player"] { display: none; } }
@@ -625,6 +628,7 @@ kbd { min-width: 27px; height: 25px; padding: 0 8px; display: grid; place-items:
 .about .version { padding: 0; font-size: 12.5px; }
 .about nav { all: unset; display: flex; gap: 8px; padding: 9px 0 6px; }
 .about nav a { padding: 8px 14px; border-radius: 99px; background: rgb(255 255 255 / .1); text-decoration: none; font-weight: 550; font-size: 12.5px; }
+.about .newer { width: 100%; margin: 4px 0 6px; }
 .about nav a:hover { background: rgb(255 255 255 / .16); }
 .mark-button { padding: 6px 16px 10px; }
 .mark { width: 142px; height: auto; overflow: visible; }

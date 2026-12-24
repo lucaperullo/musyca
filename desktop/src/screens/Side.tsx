@@ -17,7 +17,7 @@ function Drop({ take, className = "", children, ...rest }: { take?: (song: Track
 
 /** Your music, always at hand where there is room for it: playlists, what was made for you, and where it plays. */
 export function Side() {
-  const { playlists, mixes, tab, place, tv, home, homes, joining, atHome, shared, device, fetching } = useApp();
+  const { playlists, made: mixes, tab, place, tv, home, homes, joining, atHome, shared, device, fetching } = useApp();
   const at = (kind: string, id: string) => tab === "library" && place.kind === kind && "id" in place && place.id === id;
   const where = tv ? tv.name : atHome ? home!.name : `This ${device}`;
   return (

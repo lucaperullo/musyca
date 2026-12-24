@@ -20,8 +20,8 @@ Changed from December 20, 2026 on:
 - The player waits for AirPlay speakers to get ready before it moves on (`engine/mse`).
 - It links a small, sound-only FFmpeg into itself, and on phones it plays through the system's own
   audio output.
-- Nothing contacts YMusic's servers. There are no accounts, statistics, crash reports, update checks
-  or SponsorBlock lookups.
+- Nothing contacts YMusic's servers. There are no accounts, statistics, crash reports or SponsorBlock
+  lookups. Once a day Musyca asks GitHub for a newer version of itself, unless you turn that off.
 - YMusic's own screens, apps, name and logo are not part of Musyca.
 
 ## Everything else

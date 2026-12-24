@@ -25,7 +25,7 @@ export const playlistMenu = (list: Playlist) => (): Item[] => [
 /** The song whose picture stands for a mix. No two mixes wear the same one. */
 function face(mix: Mix): Track {
   const worn = new Set<string>(), picture = (song: Track) => song.video?.art ?? song.key;
-  for (const one of app.mixes) {
+  for (const one of app.made) {
     const song = one.tracks.find((it) => !worn.has(picture(it))) ?? one.tracks[0];
     if (one.id === mix.id) return song;
     worn.add(picture(song));
@@ -77,7 +77,7 @@ function Output() {
 }
 
 function Songs() {
-  const { tracks, playlists, mixes, busy, online, home, device } = useApp();
+  const { tracks, playlists, made: mixes, busy, online, home, device } = useApp();
   const [filter, setFilter] = useState<"all" | "saved" | "home">("all"), [query, setQuery] = useState<string | null>(null);
   const list = tracks.filter((it) => matches(it, query ?? "") && (filter === "all" || (filter === "saved" ? it.saved : it.remote)));
   const menu = (song: Track) => (): Item[] => [
@@ -174,7 +174,8 @@ function PlaylistPage({ list }: { list: Playlist }) {
 
 /** Five songs that fit an own playlist, from the stations of three of its songs. */
 function GoesWell({ list }: { list: Playlist }) {
-  const [found, setFound] = useState<Track[]>([]), [busy, setBusy] = useState(false), [round, setRound] = useState(0), { hidden } = useApp();
+  const [found, setFound] = useState<Track[]>([]), [busy, setBusy] = useState(false), [round, setRound] = useState(0);
+  useApp();
   useEffect(() => {
     if (!list.tracks.length) return;
     let current = true;
@@ -182,7 +183,7 @@ function GoesWell({ list }: { list: Playlist }) {
     suggest(list.tracks, "", app.known, app.catalogue, shuffled(list.tracks).slice(0, 3), 20).catch(() => []).then((songs) => { if (current) { setFound(shuffled(songs)); setBusy(false); } });
     return () => { current = false; };
   }, [list.id, round]);
-  const keys = new Set(list.tracks.map((it) => it.key)), songs = found.filter((it) => !keys.has(it.key) && !hidden.has(it.key)).slice(0, 5);
+  const keys = new Set(list.tracks.map((it) => it.key)), songs = found.filter((it) => !keys.has(it.key) && !app.unwelcome(it)).slice(0, 5);
   if (!songs.length) return null;
   return <section className="goes-well">
     <div className="heading"><h2>Goes well with this</h2><Button className="text" disabled={busy} onClick={() => setRound(round + 1)}><Icon name="refresh" size={14} weight={2.4} />Others</Button></div>
@@ -201,17 +202,16 @@ function MixPage({ mix }: { mix: Mix }) {
         <span className="tools"><Button className="text" onClick={() => app.keepMix(mix)}><Icon name="addFilled" size={16} />Keep</Button>
           {changing(mix) && <Button className="text" disabled={busy} onClick={() => void app.mixAgain(mix)}>{busy ? <Spinner label="Finding songs…" /> : <><Icon name="refresh" size={14} weight={2.4} />New songs</>}</Button>}</span></div>
     </div>
-    <div className="rows">{items.map((song) => <Row key={song.key} song={song} onPlay={() => start(song, items)} menu={() => [...songActions(song), "line", { label: "Not for me", icon: "less", run: () => app.hide(song) }]} />)}</div>
+    <div className="rows">{items.map((song) => <Row key={song.key} song={song} onPlay={() => start(song, items)} thumb menu={() => songActions(song)} />)}</div>
   </>;
 }
 
 export function Library() {
-  const { place, tracks, current, hidden } = useApp(), list = place.kind === "playlist" ? app.playlist(place.id) : undefined, made = place.kind === "mix" ? app.mix(place.id) : undefined;
-  const mix = made && { ...made, tracks: made.tracks.filter((it) => !hidden.has(it.key)) };
+  const { place, tracks, current } = useApp(), list = place.kind === "playlist" ? app.playlist(place.id) : undefined, mix = place.kind === "mix" ? app.mix(place.id) : undefined;
   return (
     <div className="page" key={place.kind + (list?.id ?? mix?.id ?? "")}>
       <Wash track={list ? list.tracks[0] : mix ? face(mix) : current ?? tracks[0]} />
-      <div className="scroll">{list ? <PlaylistPage list={list} /> : mix?.tracks.length ? <MixPage mix={mix} /> : place.kind === "playlists" ? <Playlists /> : <Songs />}</div>
+      <div className="scroll">{list ? <PlaylistPage list={list} /> : mix ? <MixPage mix={mix} /> : place.kind === "playlists" ? <Playlists /> : <Songs />}</div>
     </div>
   );
 }

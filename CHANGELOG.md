@@ -1,5 +1,15 @@
 # Changes
 
+## 1.4.0
+
+- **Windows and Linux update themselves.** Musyca looks for a newer version once a day and says so. One tap
+  fetches it, checks that it is whole and from the same maker, and another one restarts Musyca with it. If you
+  installed the .deb, your system asks for your password. You can turn the looking off in Settings, About.
+- **Dislike on Windows and Linux,** with the same rules as on phones and Mac: a thumb beside the songs in Discover,
+  in the playlists made for you and in the player, and "Never suggest" for an artist. Allow them again in
+  Settings, Sound and lyrics.
+- Phones and Mac stay as they were in 1.3.0.
+
 ## 1.3.0
 
 - **New versions come to you.** Musyca on phones and Mac looks for a newer version once a day and says so. On

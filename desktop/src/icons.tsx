@@ -3,7 +3,7 @@ import {
   Info, Keyboard, Palette,
   CircleCheck, Clock, FileText, HardDrive, Heart, List, ListFilter, ListMusic, Maximize2, MessageSquareQuote, MicVocal, Minus, Monitor, Moon,
   Network, Pencil, Plus, Repeat, Repeat1, RotateCw, Scale, Search, Settings, Share2, Shuffle, SkipForward, Sparkles, SquarePlus, TextSearch, Tv,
-  ThumbsDown, Trash2, TriangleAlert, X, type LucideIcon,
+  ThumbsDown, ThumbsUp, Trash2, TriangleAlert, UserX, X, type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -12,7 +12,7 @@ import type { ReactNode } from "react";
 const outlines = {
   palette: Palette, keys: Keyboard, info: Info, add: Plus, alert: TriangleAlert, bell: Bell, bin: Trash2, check: Check, checked: CircleCheck, clock: Clock, close: X, computer: Monitor,
   disk: HardDrive, down: ChevronDown, updown: ChevronsUpDown, download: CircleArrowDown, edit: Pencil, filter: ListFilter, find: TextSearch, forward: ChevronRight,
-  back: ChevronLeft, heart: Heart, law: Scale, less: ThumbsDown, list: List, lyrics: MessageSquareQuote, mic: MicVocal, minus: Minus,
+  back: ChevronLeft, heart: Heart, law: Scale, allow: ThumbsUp, dislike: ThumbsDown, never: UserX, list: List, lyrics: MessageSquareQuote, mic: MicVocal, minus: Minus,
   moon: Moon, moveDown: ArrowDown, moveUp: ArrowUp, network: Network, next: SkipForward, expand: Maximize2, playlist: SquarePlus, queue: ListMusic,
   refresh: RotateCw, repeat: Repeat, repeatOne: Repeat1, save: ArrowDownToLine, search: Search, settings: Settings, share: Share2, shuffle: Shuffle,
   tv: Tv, sort: ArrowUpDown, sparkles: Sparkles, text: FileText, wave: AudioLines,
@@ -29,6 +29,7 @@ const drawn = {
   rewind: solid(<path d="M11.6 6.7v10.6L2.6 12zM21.4 6.7v10.6l-9-5.3z" />),
   skip: solid(<path d="M12.4 6.7v10.6l9-5.3zM2.6 6.7v10.6l9-5.3z" />),
   heartFilled: solid(<path d="M12 20.4C6.4 16.3 2.9 13 2.9 8.9A4.7 4.7 0 0 1 7.6 4.1c1.8 0 3.4.9 4.4 2.5 1-1.6 2.6-2.5 4.4-2.5a4.7 4.7 0 0 1 4.7 4.8c0 4.1-3.5 7.4-9.1 11.5z" />),
+  dislikeFilled: solid(<><path d="M3.4 3.6h2.9v10.8H3.4z" /><path d="M9 14l4 8a3 3 0 0 0 3-3.1l-.9-3.7h4.7a2 2 0 0 0 2-2.6l-2.3-7.7a2 2 0 0 0-1.9-1.4H9z" /></>),
   moonFilled: solid(<path d="M20.5 14.3A8.7 8.7 0 1 1 9.7 3.5a7 7 0 0 0 10.8 10.8z" />),
   more: solid(<><circle cx="4.6" cy="12" r="1.15" /><circle cx="12" cy="12" r="1.15" /><circle cx="19.4" cy="12" r="1.15" /></>),
   quiet: solid(<path d="M7 9.6h2.5L13.4 6v12l-3.9-3.6H7z" strokeWidth={1.2} />),

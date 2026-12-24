@@ -1,3 +1,4 @@
+import { dislikes } from "./dislikes";
 import { rank, taste, type Station } from "./discover";
 import { matches, normal, online, seconds, shuffled, type Playlist, type Track, type Video } from "./model";
 
@@ -58,7 +59,7 @@ function ranked(found: Station[], skip: (song: Track) => boolean, share: (artist
   const groups = new Map<string, { song: Video; seed: Video; place: number }[]>();
   for (const [seed, songs] of found) songs.forEach((song, place) => {
     const long = seconds(song.length);
-    if (long >= 40 && long < 1200 && normal(song.artist) && !skip(online(song))) groups.set(song.id, [...(groups.get(song.id) ?? []), { song, seed, place }]);
+    if (long >= 40 && long < 1200 && normal(song.artist) && !dislikes.never(online(song)) && !skip(online(song))) groups.set(song.id, [...(groups.get(song.id) ?? []), { song, seed, place }]);
   });
   const scored = [...groups.values()].map((votes) => ({
     song: online(votes[0].song),

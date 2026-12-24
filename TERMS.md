@@ -38,7 +38,7 @@ from what you play and skip. The playlists made for you are worked out on your d
 | The title and artist of the song that is playing, to find its lyrics | [LRCLIB](https://lrclib.net) | None yet |
 | Which videos to play, if you connect a TV | The TV, and YouTube, which carries the commands between the two. YouTube shows its own ads there | Don't connect one |
 | Your queue, favourites, playlists and the name of your device, if you join a home server | The computer at home that you joined, and nobody else | Don't join one |
-| A question whether there is a newer Musyca, once a day, on phones and Mac | GitHub, which hosts Musyca. It sees your internet address, as with any website. If you tap Update, the new version comes from there too | Settings → About → Look by itself |
+| A question whether there is a newer Musyca, once a day | GitHub, which hosts Musyca. It sees your internet address, as with any website. If you tap Update, the new version comes from there too | Settings → About → Look by itself |
 | A question to your own network whether a home server is there | Devices in your network | On phones and Mac, deny access to the local network |
 
 Downloading Musyca from GitHub is covered by

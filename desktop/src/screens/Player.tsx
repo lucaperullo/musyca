@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { app, useApp } from "../app";
 import { Icon } from "../icons";
 import { stamp } from "../model";
-import { Button, Cover, Glass, GlassIcon, HeartButton, MenuButton, Segments, Slider, Spinner, Wash, type Item } from "../parts";
+import { Button, Cover, dislikeActions, DislikeButton, Glass, GlassIcon, HeartButton, MenuButton, Segments, Slider, Spinner, Wash, type Item } from "../parts";
 import { Lyrics } from "./Lyrics";
 import { Queue } from "./Queue";
 
@@ -62,7 +62,7 @@ export function PlayerBar() {
   return (
     <Glass radius={24} tone="bar" className="bar" role="region" aria-label="Player">
       <Button className="song" title="Now Playing  Ctrl+L" onClick={() => app.expand(true)}><Cover track={current} size={46} radius={10} /><span className="names"><b>{current.title}</b><small>{byline}</small></span></Button>
-      <HeartButton track={current} small />
+      <HeartButton track={current} small /><DislikeButton track={current} size={34} />
       <span className="transport"><Skip by={-1} size={28} /><PlayButton size={42} glyph={24} /><Skip by={1} size={28} /></span>
       <Rail asleep={expanded} />
       <Volume />
@@ -99,13 +99,14 @@ function Heading() {
   return (
     <div className="heading-now" key={song.key}>
       <span className="names"><b>{song.title}</b><small>{byline}</small></span>
-      <HeartButton track={song} size={44} />
+      <HeartButton track={song} size={44} /><DislikeButton track={song} />
       <MenuButton className="dots" aria-label="Song options" items={() => [
         practice && { label: "Stop looping", icon: "repeatOne", run: () => app.loop(null) },
         lines.length > 0 && { label: "Find a line", icon: "find", run: () => app.open({ kind: "finder" }) },
         online && { label: "Add to home queue", icon: "speakers", run: () => void app.addToRoom([song]) },
         { label: "Add to Playlist", icon: "playlist", run: () => app.open({ kind: "choose", song }) },
-        { label: "Import timed lyrics (.lrc)", icon: "text", run: () => void app.importLyrics() },
+        { label: "Import timed lyrics (.lrc)", icon: "text", run: () => void app.importLyrics() }, "line",
+        ...dislikeActions(song),
       ]}><Icon name="more" size={18} /></MenuButton>
     </div>
   );

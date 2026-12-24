@@ -13,6 +13,7 @@ const { Readable } = require("node:stream");
 const catalog = require("./catalog.cjs");
 const home = require("./home.cjs");
 const tv = require("./tv.cjs");
+const updates = require("./updates.cjs");
 
 const PAGE = "musyca://app/";
 const AUDIO = ["mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "webm"];
@@ -209,15 +210,36 @@ async function reachTV({ id, kind, screen }) {
   if (turn === tries) remote = next; else await next.close();
 }
 
+// ---- A newer version
+
+const update = { kind: null, ready: null, busy: false };
+/** What was found before Musyca was closed, unless it has been installed since. */
+function foundUpdate() {
+  const { updateFound: found } = memory;
+  if (found && updates.after(found.version, version())) return found;
+  if (found) { delete memory.updateFound; keep(); }
+  // Its file has done its work.
+  fs.rm(folder("Update"), { recursive: true, force: true }, () => {});
+  return null;
+}
+const version = () => trial.MUSYCA_VERSION ?? app.getVersion();
+/** The page shows what people can read, and only that. */
+async function carefully(work) {
+  if (update.busy) throw new Error("One moment, please.");
+  update.busy = true;
+  try { return await work(); } catch (error) { throw new Error(error.plain ? error.message : "Check your connection and try again."); } finally { update.busy = false; }
+}
+
 // ---- What the page may ask for
 
 const calls = {
-  start() {
+  async start() {
     // A page that starts afresh knows nothing of the song before it.
     core?.kill();
     core = null;
     void leaveTV();
-    return { memory, home: home.profile(), platform: trial.MUSYCA_PLATFORM ?? process.platform, test: trial.MUSYCA_TEST ?? null };
+    update.kind = trial.MUSYCA_UPDATES ? trial.MUSYCA_KIND : await updates.kind(app);
+    return { memory, updates: update.kind && { kind: update.kind, found: foundUpdate() }, home: home.profile(), platform: trial.MUSYCA_PLATFORM ?? process.platform, test: trial.MUSYCA_TEST ?? null };
   },
   remember(key, value) {
     memory[key] = value;
@@ -263,6 +285,23 @@ const calls = {
     if (!remote) throw new Error("No TV is connected.");
     await remote[action](...values);
   },
+  updateLook: () => carefully(async () => {
+    const found = await updates.look(version(), update.kind, trial.MUSYCA_UPDATES);
+    memory.updateFound = found ?? undefined;
+    keep();
+    return found;
+  }),
+  updateFetch: () => carefully(async () => {
+    update.ready = await updates.bring(memory.updateFound, folder("Update"), (part) => window?.webContents.send("update", part), trial.MUSYCA_KEY);
+  }),
+  updateInstall: () => carefully(async () => {
+    if (writing) keep();
+    if (!await updates.install(update.kind, update.ready)) return false;
+    quitting = true;
+    app.quit();
+    return true;
+  }),
+  updatePage: () => shell.openExternal(/^https:\/\/github\.com\/lucaperullo\/musyca\//.test(memory.updateFound?.page) ? memory.updateFound.page : "https://github.com/lucaperullo/musyca/releases/latest"),
   lyrics: (song) => catalog.lyrics({ title: String(song.title), artist: String(song.artist), seconds: Number(song.seconds) || 0 }),
   share: (id) => shell.openExternal("https://music.youtube.com/watch?v=" + encodeURIComponent(id)),
   pair: (code) => home.pair(String(code)),

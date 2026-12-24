@@ -1,7 +1,7 @@
 {
   "name": "musyca",
   "productName": "Musyca",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "A music player in glass, for Windows and Linux",
   "license": "GPL-3.0-only",
   "homepage": "https://github.com/lucaperullo/musyca",

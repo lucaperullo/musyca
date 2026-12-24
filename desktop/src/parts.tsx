@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { LiquidGlass } from "simple-liquid-glass";
 import { app, useApp } from "./app";
 import { palette, plain, type Palette } from "./colour";
+import { dislikes } from "./dislikes";
 import { Icon, type IconName } from "./icons";
 import { artwork, shuffled, stamp, system, type Track } from "./model";
 
@@ -253,6 +254,22 @@ export const HeartButton = memo(function HeartButton({ track, small, size = 40 }
   );
 });
 
+/** The thumb beside a song that you don't want to hear again. */
+export const DislikeButton = memo(function DislikeButton({ track, size = 40 }: { track: Track; size?: number }) {
+  useApp();
+  const on = dislikes.has(track.key), label = on ? "Allow this song again" : "Dislike";
+  if (track.video?.podcast) return null;
+  return (
+    <Button className={"icon thumb" + (on ? " on" : "")} style={{ width: size }} aria-label={label} aria-pressed={on} title={label} onClick={() => (on ? app.allow(track.key) : app.dislike(track))}>
+      <Icon name={on ? "dislikeFilled" : "dislike"} size={15.5} weight={2} />
+    </Button>
+  );
+});
+export const dislikeActions = (track: Track): Item[] => track.video?.podcast ? [] : [
+  dislikes.has(track.key) ? { label: "Allow this song again", icon: "allow", run: () => app.allow(track.key) } : { label: "Dislike", icon: "dislike", run: () => app.dislike(track) },
+  dislikes.named(track.artist) && { label: `Never suggest ${track.artist}`, icon: "never", run: () => app.turnOff(track) },
+];
+
 export const songActions = (track: Track): Item[] => [
   app.online && !!(track.video || track.remote) && { label: "Add to home queue", icon: "speakers", run: () => void app.addToRoom([track]) },
   app.online && !!(track.video || track.remote) && { label: "Play next at home", icon: "speakers", run: () => void app.addToRoom([track], true) },
@@ -260,6 +277,7 @@ export const songActions = (track: Track): Item[] => [
   !app.shared && app.playable(track) && !!app.current && { label: "Add to End", icon: "queue", run: () => app.enqueue(track, false) },
   { label: "Add to Playlist", icon: "playlist", run: () => app.open({ kind: "choose", song: track }) },
   !!track.video && { label: "Open in YouTube Music", icon: "share", run: () => void system.share(track.video!.id) },
+  ...dislikeActions(track),
 ];
 
 /** Songs can be dropped on a playlist at the left. */
@@ -271,7 +289,7 @@ const carry = (song: Track) => (event: DragEvent<HTMLElement>) => {
   if (sleeve) event.dataTransfer.setDragImage(sleeve, 21, 21);
 };
 
-export function Row({ song, onPlay, trailing, menu, note }: { song: Track; onPlay: () => void; trailing?: ReactNode; menu: () => Item[]; note?: ReactNode }) {
+export function Row({ song, onPlay, trailing, thumb, menu, note }: { song: Track; onPlay: () => void; trailing?: ReactNode; thumb?: boolean; menu: () => Item[]; note?: ReactNode }) {
   const current = app.current?.key === song.key;
   return (
     <div className={"row" + (current ? " current" : "")} draggable onDragStart={carry(song)} onContextMenu={contextMenu(menu)}>
@@ -286,6 +304,7 @@ export function Row({ song, onPlay, trailing, menu, note }: { song: Track; onPla
         {song.seconds > 0 && <time>{stamp(song.seconds)}</time>}
         {trailing}
         <HeartButton track={song} />
+        {thumb && <DislikeButton track={song} size={34} />}
         <MenuButton className="icon more" aria-label={"More options for " + song.title} items={menu}><Icon name="more" size={17} /></MenuButton>
       </div>
       {note}

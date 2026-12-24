@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from "react";
 import { taste } from "./discover";
+import { dislikes } from "./dislikes";
 import { lines as lay, parse } from "./lyrics";
-import { makeMixes, type Known, type Mix, type Play } from "./mixes";
+import { fondness, makeMixes, type Known, type Mix, type Play } from "./mixes";
 import {
   artwork, files, online, reason, shuffled, system,
-  type CoreEvent, type Home, type NearHome, type Playlist, type Room, type Track, type TV, type TVEvent, type Video, type Word,
+  type CoreEvent, type Home, type NearHome, type Playlist, type Room, type Track, type TV, type TVEvent, type Updates, type Video, type Word,
 } from "./model";
 
 /** Everything Musyca is doing, in one place. Screens read it through `useApp` and call its methods.
@@ -37,6 +38,8 @@ const defaults = {
   podcasts: false,
   /** How the panes look. Solid ones cost the graphics chip nothing. */
   glass: "clear" as "clear" | "frosted" | "solid",
+  /** Looks for a newer Musyca once a day. */
+  updates: true,
   colours: true, lyricsSize: "medium" as "small" | "medium" | "large", lyricsOnline: true,
 };
 export type Settings = typeof defaults;
@@ -180,7 +183,7 @@ class Musyca {
   private set(change: Partial<Musyca>) { Object.assign(this, change); this.emit(); }
 
   async start() {
-    const { memory, home, platform, test } = await system.start();
+    const { memory, updates, home, platform, test } = await system.start();
     this.platform = platform;
     this.test = test;
     this.home = home;
@@ -196,6 +199,7 @@ class Musyca {
     this.episodes = (memory.episodes as Record<string, number>) ?? {};
     this.linked = (memory.tvs as TV[]) ?? [];
     taste.recall(memory.taste);
+    dislikes.recall(memory.dislikes);
     this.plays = (memory.plays as Play[]) ?? this.recent.filter((it) => !it.video?.podcast).map((song, i) => ({ key: song.key, at: Math.floor(Date.now() / 1000) - i * 3600, done: true, song }));
     const made = memory.mixes as { day: string; list: Mix[] } | undefined;
     this.mixDay = made?.day ?? "";
@@ -213,6 +217,14 @@ class Musyca {
     const look = () => { if (!document.hidden) void this.lookForHomes(); };
     look();
     setInterval(() => { if (!this.home || !this.online) look(); }, 8_000);
+    if (updates) {
+      this.updates = updates;
+      this.updateLooked = (memory.updateLooked as number) ?? 0;
+      this.updateTold = (memory.updateTold as string) ?? "";
+      system.onUpdate((updatePart) => this.set({ updatePart }));
+      setTimeout(() => void this.lookForUpdate(), 9_000);
+      setInterval(() => void this.lookForUpdate(), 3_600_000);
+    }
     addEventListener("online", look);
     document.addEventListener("visibilitychange", look);
   }
@@ -264,6 +276,55 @@ class Musyca {
     void this.mixAgain();
   }
 
+  // ---- A newer Musyca
+
+  updates: Updates | null = null;
+  updating: "" | "looking" | "fetching" | "ready" | "installing" = "";
+  updatePart = 0;
+  /** The last look came to nothing. */
+  updateLost = false;
+  updateLooked = 0;
+  private updateTold = "";
+  /** Once a day by itself, or at once when you ask. */
+  async lookForUpdate(asked = false) {
+    const since = Date.now() - this.updateLooked;
+    if (!this.updates || this.updating || (!asked && (!this.settings.updates || (since >= 0 && since < 86_400_000)))) return;
+    this.set({ updating: "looking", updateLost: false });
+    try {
+      const found = await system.updateLook();
+      this.updates = { ...this.updates, found };
+      void system.remember("updateLooked", this.updateLooked = Date.now());
+      // Said once for each version. It stays in Settings, About.
+      if (found && !asked && found.version !== this.updateTold) {
+        void system.remember("updateTold", this.updateTold = found.version);
+        this.show({ title: `Musyca ${found.version} is here`, detail: "A new version", icon: "download", action: "Update", stay: 9000, run: () => { this.open({ kind: "settings", at: "about" }); void this.fetchUpdate(); } });
+      }
+    } catch { this.updateLost = true; }
+    this.set({ updating: "" });
+  }
+  async fetchUpdate() {
+    if (!this.updates?.found || this.updating) return;
+    if (this.updates.kind === "page") return system.updatePage();
+    this.set({ updating: "fetching", updatePart: 0 });
+    try {
+      await system.updateFetch();
+      this.set({ updating: "ready" });
+      if (this.sheet?.kind !== "settings") this.show({ title: `Musyca ${this.updates.found.version} is ready`, detail: "Musyca closes and opens again", icon: "download", action: "Restart", stay: 12_000, run: () => void this.installUpdate() });
+    } catch (error) {
+      this.set({ updating: "" });
+      this.problem("Couldn’t update", error);
+    }
+  }
+  /** Closes Musyca and opens the new one. */
+  async installUpdate() {
+    if (this.updating !== "ready") return;
+    this.set({ updating: "installing" });
+    try { if (!await system.updateInstall()) this.set({ updating: "ready" }); } catch (error) {
+      this.set({ updating: "" });
+      this.problem("Couldn’t update", error);
+    }
+  }
+
   // ---- What was played, and the playlists made from it
 
   plays: Play[] = [];
@@ -286,14 +347,22 @@ class Musyca {
       ...this.plays.map((it) => (it.key === song.key && it.song ? { key: it.key, at: it.at, done: it.done } : it))].slice(0, 2000);
     void system.remember("plays", this.plays);
   }
-  get known(): Known { return { tracks: this.tracks, favourites: this.hearts.songs, playlists: this.shelf.lists, plays: this.plays, hidden: this.hidden }; }
+  get known(): Known {
+    const { tracks, plays, shelf: { lists: playlists }, hearts: { songs: favourites } } = this, hidden = new Set(this.hidden);
+    for (const song of [...tracks, ...playlists.flatMap((list) => list.tracks), ...plays.flatMap((it) => it.song ?? [])]) if (this.unwelcome(song)) hidden.add(song.key);
+    return { tracks, favourites, playlists, plays, hidden };
+  }
   readonly catalogue = { radio: system.neighbours, find: system.search };
-  mix(id: string) { return this.mixes.find((it) => it.id === id); }
+  /** A mix without what you disliked since it was made. */
+  welcome = (mix: Mix): Mix => ({ ...mix, tracks: mix.tracks.filter((it) => !this.unwelcome(it)) });
+  get made() { return this.mixes.map(this.welcome).filter((mix) => mix.tracks.length); }
+  mix(id: string) { return this.made.find((it) => it.id === id); }
   /** Once a day, or one of them because you asked for it. */
   async mixAgain(only?: Mix) {
     const day = new Date().toDateString();
     if (this.mixing || (!only && this.mixDay === day)) return;
     this.set({ mixing: only?.id ?? "all" });
+    this.weigh();
     const { mixes, reached } = await makeMixes(this.known, this.catalogue, only).catch(() => ({ mixes: [] as Mix[], reached: false }));
     this.mixing = null;
     if (only) {
@@ -518,7 +587,7 @@ class Musyca {
     const more = await source().catch(() => []);
     this.refilling = false;
     if (this.source !== source || !more.length) return;
-    const known = new Set(this.queue.map((it) => it.key)), fresh = more.filter((it) => !known.has(it.key) && !this.hidden.has(it.key));
+    const known = new Set(this.queue.map((it) => it.key)), fresh = more.filter((it) => !known.has(it.key) && !this.unwelcome(it));
     if (!fresh.length) return;
     if (this.shared) return void this.control("add", { tracks: fresh.map((it) => (it.video ? wire(it) : { remote: it.remote })) });
     // It had already come to its end while more was on its way.
@@ -661,7 +730,10 @@ class Musyca {
   }
 
   next() {
-    if (this.playing && !this.buffering && this.elapsed > 1 && this.elapsed < 25 && this.current) taste.learn(this.current, "skip");
+    if (this.playing && !this.buffering && this.elapsed > 1 && this.elapsed < 25 && this.current && !this.current.video?.podcast) {
+      taste.learn(this.current, "skip");
+      dislikes.skipped(this.current);
+    }
     return this.step(1);
   }
   previous() {
@@ -962,7 +1034,7 @@ class Musyca {
     this.hearts.songs = liked ? [song, ...this.hearts.songs.filter(other)] : this.hearts.songs.filter(other);
     this.hearts.pending = [...this.hearts.pending.filter((edit) => other(edit.song)), { id: crypto.randomUUID().toUpperCase(), song, liked }];
     this.hearts = { ...this.hearts };
-    if (liked) taste.learn(song, "like");
+    if (liked) { taste.learn(song, "like"); dislikes.remove(song.key); }
     this.keepHearts();
     void this.flushHearts();
   }
@@ -991,9 +1063,72 @@ class Musyca {
     this.flushing = false;
   }
 
-  hide(song: Track) { taste.learn(song, "hide"); this.hidden = new Set([...this.hidden, song.key]); this.keepHidden(); }
-  unhide() { this.hidden = new Set(); this.keepHidden(); }
-  private keepHidden() { void system.remember("hidden", [...this.hidden]); this.emit(); }
+  // ---- Dislikes
+
+  /** A song that never comes up by itself. A favourite may, unless you disliked that very song. */
+  unwelcome = (song: Track) => this.hidden.has(song.key) || dislikes.has(song.key) || (dislikes.never(song) && !this.liked(song));
+  /** Sets what you like against the dislikes, as it is now. */
+  weigh() { dislikes.loving(new Map(fondness(this.known).artists.map(([by, { points }]) => [by, Math.min(12, points)]))); }
+  dislike(song: Track) {
+    if (song.video?.podcast) return;
+    const liked = this.liked(song);
+    if (liked) this.heart(song);
+    this.weigh();
+    dislikes.add(song);
+    taste.learn(song, "hide");
+    const gone = dislikes.gone(song.artist);
+    this.leaveOut();
+    this.show({ title: gone ? `No more ${song.artist}` : "It won’t come up again", detail: gone ? "You disliked several of these" : "Songs like it come up less", cover: song, action: "Undo", run: () => {
+      dislikes.remove(song.key);
+      if (liked && !this.liked(song)) this.heart(song); else this.emit();
+    } });
+    // Its kind: what YouTube would play after it
+    void (async () => {
+      const from = song.video ?? (await system.search(`${song.title} ${song.artist}`))[0], kin = from ? await system.neighbours(from.id) : [];
+      if (dislikes.has(song.key)) { dislikes.learn(song.key, kin.map(online)); this.emit(); }
+    })().catch(() => { /* no similar songs right now */ });
+  }
+  turnOff({ artist, ...song }: Track) {
+    dislikes.off(artist);
+    this.leaveOut();
+    this.show({ title: `No more ${artist}`, detail: "Allow it again in Settings", cover: { artist, ...song }, action: "Undo", run: () => this.turnOn(artist) });
+  }
+  turnOn(artist: string) { dislikes.on(artist); this.emit(); }
+  allow(key: string) { dislikes.remove(key); this.emit(); }
+  /** What is unwelcome now leaves the queue. The song that plays gives way to the next. */
+  private leaveOut() {
+    // In a list you chose, only the disliked songs themselves
+    const goes = this.source ? this.unwelcome : (song: Track) => dislikes.has(song.key), { here, index } = this;
+    if (this.shared) {
+      if (goes(this.current!)) void this.control(this.queue.length > this.position + 1 ? "next" : "stop");
+    } else if (here && this.localQueue.length) {
+      const later = this.localQueue.slice(index + 1).filter((it) => !goes(it)), gone = goes(here);
+      if (gone && !later.length) this.stop();
+      else {
+        this.localQueue = [...this.localQueue.slice(0, index), ...(gone ? [] : [here]), ...later];
+        if (gone && this.wanted) this.load(); else if (gone) this.standBy(later[0]);
+      }
+      this.announce();
+    }
+    this.emit();
+  }
+  /** Puts this song in the player, paused at its start. */
+  private standBy(song: Track) {
+    this.noteEpisode();
+    this.notePlay();
+    this.loop(null);
+    if (this.stream && !this.tv) system.core({ do: "stop", token: this.token });
+    this.token++;
+    this.audio.pause();
+    this.here = song;
+    this.failure = null;
+    this.loading = false;
+    this.length = song.seconds;
+    this.spot = { position: 0, at: now() };
+    this.left = 0;
+  }
+
+  unhide() { this.hidden = new Set(); void system.remember("hidden", []); this.emit(); }
 
   // ---- Playlists
 

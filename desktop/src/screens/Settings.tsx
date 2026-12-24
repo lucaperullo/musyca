@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import shape from "../../../branding/shape.json";
 import { app, useApp, type Settings as Choices } from "../app";
+import { dislikes } from "../dislikes";
 import { Icon, type IconName } from "../icons";
-import { countText, reason } from "../model";
+import { countText, reason, system } from "../model";
 import { Button, Cover, Glass, Segments, SheetFrame, Slider, Spinner } from "../parts";
 
 type Section = "look" | "sound" | "tv" | "home" | "library" | "keys" | "about";
@@ -49,6 +50,17 @@ function Look() {
   </>;
 }
 
+/** What was disliked, and the way back. */
+function Disliked() {
+  const [open, setOpen] = useState(false), { songs, artists } = (useApp(), dislikes);
+  const said = [songs.length > 0 && countText(songs.length), artists.length > 0 && countText(artists.length, "artist")].filter(Boolean).join(" and ");
+  return <>
+    <Line label="Disliked" detail={said || "Nothing yet. Use the thumb beside a song"}>{said && <Button className="pill slim" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"}</Button>}</Line>
+    {open && artists.map((name) => <Line key={name} label={name} detail="Artist"><Button className="pill slim" onClick={() => app.turnOn(name)}>Allow</Button></Line>)}
+    {open && songs.slice(0, 60).map((it) => <Line key={it.key} label={it.title} detail={it.artist}><Button className="pill slim" onClick={() => app.allow(it.key)}>Allow</Button></Line>)}
+  </>;
+}
+
 function Sound() {
   const { settings, volume, shared, home } = useApp();
   return <>
@@ -66,7 +78,7 @@ function Sound() {
     <h3>Search</h3>
     <section className="panel"><Toggle name="podcasts" label="Podcasts" detail="Search also finds shows and episodes" /></section>
     <h3>Discover</h3>
-    <section className="panel"><Toggle name="continuous" label="Keep the music coming" detail="Adds new songs as you get to the end of the mix" /></section>
+    <section className="panel"><Toggle name="continuous" label="Keep the music coming" detail="Adds new songs as you get to the end of the mix" /><Disliked /></section>
   </>;
 }
 
@@ -175,10 +187,29 @@ function Mark() {
   );
 }
 
+/** What is new, and whether Musyca looks for it by itself. */
+function Newer() {
+  const { updates, updating, updatePart, updateLost, updateLooked } = useApp(), found = updates?.found;
+  if (!updates) return null;
+  const go = updating === "ready" ? <Button className="pill pink slim" onClick={() => void app.installUpdate()}>Restart</Button>
+    : <Button className="pill pink slim" disabled={!!updating} onClick={() => void app.fetchUpdate()}>{updating === "fetching" ? `${updatePart} %` : updating === "installing" ? "Installing…" : <><Icon name="download" size={14} weight={2.4} />Update</>}</Button>;
+  const how = updating === "ready" ? "It’s fetched and checked. Musyca closes and opens again." + (updates.kind === "deb" ? " Your system asks for your password." : "")
+    : updates.kind === "page" ? "On the page of this version" : `${Math.max(1, Math.round((found?.size ?? 0) / 1e6))} MB`;
+  return <section className="panel newer">
+    {found ? <>
+      <Line label={`Musyca ${found.version} is here`} detail={how}>{go}</Line>
+      <Line label="What’s new" detail="On the page of this version"><Button className="pill slim" onClick={() => void system.updatePage()}>Read</Button></Line>
+    </> : <Line label={updating === "looking" ? "Looking for a new version…" : updateLost ? "Couldn’t look for a new version" : updateLooked ? "This is the newest version" : "New versions"} detail={updateLost && !updating ? "Check your connection and try again." : undefined}>
+      {updating === "looking" ? <Spinner /> : <Button className="pill slim" onClick={() => void app.lookForUpdate(true)}><Icon name="refresh" size={12} weight={2.6} />Look now</Button>}</Line>}
+    <Toggle name="updates" label="Look by itself" detail="Asks GitHub once a day" />
+  </section>;
+}
+
 const About = () => <div className="about">
   <Button className="mark-button" aria-label="Watch the launch animation" onClick={() => app.replay()}><Mark /></Button>
   <h2>Musyca</h2><p className="version">Version {__VERSION__}</p>
   <nav><Link to="https://github.com/lucaperullo/musyca">Source code</Link><Link to="https://github.com/lucaperullo/musyca/blob/main/NOTICE.md">Licences</Link><Link to="https://github.com/lucaperullo/musyca/blob/main/TERMS.md">Terms and privacy</Link></nav>
+  <Newer />
   <p>Free software under the GNU General Public License, version 3. Playback is built on <Link to="https://github.com/ymusic-io/YMusicV4">YMusic V4</Link> by the YMusic authors, and the glass is <Link to="https://github.com/lucaperullo/simple-liquid-glass">simple-liquid-glass</Link>.</p>
   <p>Musyca is not made or approved by YouTube or Google. Songs from Search are streamed from YouTube as a guest, and <Link to="https://www.youtube.com/terms">YouTube’s terms</Link> apply to you when you use it.</p>
 </div>;

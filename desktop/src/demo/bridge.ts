@@ -120,7 +120,7 @@ async function control(action: string, { sequence, index = 0, to = 0, offset = 0
 const only = (what: string) => async () => { throw new Error(`${what} in the app itself. This page only has its own eight songs.`); };
 
 export const bridge: Bridge = {
-  start: async () => ({ memory, home: house.joined ? { name: "Living Room", host: "living-room.local", localOnly: false } : null, platform: /win/i.test(navigator.platform) ? "win32" : "linux", test: null }),
+  start: async () => ({ memory, updates: null, home: house.joined ? { name: "Living Room", host: "living-room.local", localOnly: false } : null, platform: /win/i.test(navigator.platform) ? "win32" : "linux", test: null }),
   remember: async () => {}, forgetSong: async () => {}, share: async () => {}, forgetHome: async () => { house.joined = room.playing = false; house.speakers.pause(); changed(); }, lyricsFile: async () => null,
   neighbours: async (id) => shuffled(catalogue.filter((it) => it.id !== id)), lyrics: async () => null, homeSongs: async () => shared, homeSave: async () => {},
   homePlaylists: async (_, wish) => {
@@ -152,5 +152,6 @@ export const bridge: Bridge = {
     return { heartVersion: room.sequence, hearts, heartAliases: {} };
   },
   core, playing: () => {}, onCore: (listener) => { hear = listener; }, onCommand: () => {}, onImporting: () => {},
+  updateLook: async () => null, updateFetch: async () => {}, updateInstall: async () => false, updatePage: async () => {}, onUpdate: () => {},
 } satisfies Bridge;
 export const files = { song: (track: Track) => `songs/${track.key}.mp3`, cover: (track: Track) => `../shots/cover-${covers[track.key]}.webp`, art: (video: Video) => `../shots/cover-${covers[video.art!]}.webp` };

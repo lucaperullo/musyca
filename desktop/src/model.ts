@@ -43,8 +43,14 @@ export type CoreEvent = {
 /** A home that announces itself. `open`: a tap is enough, no code. */
 export type NearHome = { id: string; name: string; open: boolean };
 
+/** A newer Musyca. */
+export type Found = { version: string; size: number };
+/** How this Musyca was installed. With "page" the person fetches the new one. */
+export type Updates = { kind: "windows" | "AppImage" | "deb" | "page"; found: Found | null };
+
 export type Bridge = {
-  start(): Promise<{ memory: Record<string, unknown>; home: Home | null; platform: string; test: string | null }>;
+  /** `updates` is null where Musyca doesn't look for new versions. */
+  start(): Promise<{ memory: Record<string, unknown>; updates: Updates | null; home: Home | null; platform: string; test: string | null }>;
   remember(key: string, value: unknown): Promise<void>;
   import(): Promise<{ songs: Track[]; problems: string[] }>;
   lyricsFile(): Promise<string | null>;
@@ -78,6 +84,13 @@ export type Bridge = {
   playing(value: boolean, title?: string): void;
   onCore(hear: (event: CoreEvent) => void): void;
   onCommand(hear: (action: string) => void): void;
+  updateLook(): Promise<Found | null>;
+  updateFetch(): Promise<void>;
+  /** False if the person said no to the system's question. Otherwise Musyca closes, and the new one opens. */
+  updateInstall(): Promise<boolean>;
+  updatePage(): Promise<void>;
+  /** Percent fetched */
+  onUpdate(hear: (part: number) => void): void;
   onImporting(hear: (done: number, all: number) => void): void;
 };
 

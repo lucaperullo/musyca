@@ -21,6 +21,12 @@ If the two match and you trust this project, press **More info** and then **Run 
 On some newer computers **Smart App Control** blocks unsigned apps without that choice. Musyca can't be
 installed there for now. Please don't turn that protection off for the sake of one app.
 
+## New versions
+
+Musyca looks for a newer version once a day and tells you. **Update** fetches it and checks that it is from the
+same maker, and **Restart** installs it without questions. You can turn the looking off in **Settings → About**.
+Version 1.3.0 and older can't do this yet: install the newer file over them once. Your music stays.
+
 ## Good to know
 
 - Close the window while music plays and it goes on from the tray, next to the clock.

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { app, useApp } from "../app";
 import { Icon } from "../icons";
 import { countText, length, stamp, type Track } from "../model";
-import { Button, contextMenu, Cover, GlassIcon, MenuButton, songActions, type Item } from "../parts";
+import { Button, contextMenu, Cover, dislikeActions, GlassIcon, MenuButton, songActions, type Item } from "../parts";
 
 /** How much of what comes next is already on the server's disk. */
 function Readiness({ next }: { next: Track[] }) {
@@ -24,6 +24,7 @@ export function Queue() {
     i > position + 1 && { label: "Move Up", icon: "moveUp", run: () => app.move(i, i - 1) },
     i > position && i + 1 < queue.length && { label: "Move Down", icon: "moveDown", run: () => app.move(i, i + 1) },
     ...songActions(queue[i]).filter((it) => it && it !== "line" && (it.label === "Add to Playlist" || it.label.startsWith("Open"))),
+    ...dislikeActions(queue[i]),
     i > position && "line", i > position && { label: "Remove from Queue", icon: "minus", danger: true, run: () => app.remove(i) },
   ];
   return (

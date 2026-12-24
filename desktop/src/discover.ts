@@ -1,3 +1,4 @@
+import { dislikes } from "./dislikes";
 import { normal, online, seconds, system, type Track, type Video } from "./model";
 
 /** Discover, as on the phones: radio stations of the songs you love, ranked by a small model that learns
@@ -38,7 +39,7 @@ export const taste = {
   },
   utility(song: Video, seed: Video, isNew: boolean, rank: number, votes: number) {
     return 2.2 * taste.prediction(features(song, seed, isNew)) + 1.3 / (1 + 0.12 * rank) + Math.log(votes) * 0.54
-      + (isNew ? 0.15 : 0) - (state.recent.includes("yt-" + song.id) ? 1.6 : 0);
+      + (isNew ? 0.15 : 0) - (state.recent.includes("yt-" + song.id) ? 1.6 : 0) - 1.3 * Math.min(3, dislikes.weight(online(song)));
   },
   presented(picks: Suggestion[], sources: Video[]) {
     for (const pick of picks) state.context[pick.track.key] = features(pick.track.video!, pick.source, pick.fresh);
@@ -74,9 +75,9 @@ export function anchors(hearts: Video[], groups: Video[][], focus?: Video | null
 }
 
 /** Later pages mix songs already suggested into the seeds. */
-export function continuation(base: Video[], prior: Suggestion[], hidden: Set<string>, used: Set<string>): Video[] {
+export function continuation(base: Video[], prior: Suggestion[], unwelcome: (song: Track) => boolean, used: Set<string>): Video[] {
   if (!prior.length) return base;
-  const links = prior.slice(-60).filter((pick) => !hidden.has(pick.track.key) && !used.has(pick.track.video!.id)).map((pick) => pick.track.video!)
+  const links = prior.slice(-60).filter((pick) => !unwelcome(pick.track) && !used.has(pick.track.video!.id)).map((pick) => pick.track.video!)
     .map((song) => [song, taste.seedScore(song) + Math.random() * 0.6] as const).sort((a, b) => b[1] - a[1]).map(([song]) => song);
   const artists = new Set<string>();
   return [...base.slice(0, 3), ...links, ...base.slice(3)].filter((song) => {
@@ -106,7 +107,7 @@ export function rank(found: Station[], options: {
     songs.forEach((song, place) => {
       const artist = normal(song.artist), long = seconds(song.length);
       if (seen.has(song.id) || !artist || long < 40 || long >= 1200 || excluded.has("yt-" + song.id) || recent.has(artist)
-        || titles.has(print(song.title, song.artist)) || (newOnly && familiar.has(artist))) return;
+        || titles.has(print(song.title, song.artist)) || (newOnly && familiar.has(artist)) || dislikes.never(online(song))) return;
       seen.add(song.id);
       groups.set(song.id, [...(groups.get(song.id) ?? []), [song, seed, place]]);
     });
