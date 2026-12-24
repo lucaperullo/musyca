@@ -18,6 +18,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.4.0",
+          "buildVersion": "6",
+          "date": "2026-12-24",
+          "localizedDescription": "Nothing new on iPhone: this version brings updates and dislikes to Windows and Linux.",
+          "downloadURL": "https://github.com/lucaperullo/musyca/releases/download/v1.4.0/Musyca-iphone.ipa",
+          "size": 14225273,
+          "sha256": "6671ce9cd3a56f989d84fd516f39aff1c15bca183380ffc5f7a4a7f921e89070",
+          "minOSVersion": "26.1"
+        },
+        {
           "version": "1.3.0",
           "buildVersion": "5",
           "date": "2026-12-24",
