@@ -36,10 +36,14 @@ public class Playback extends Service {
     void changed(){if(notifyUI!=null)notifyUI.run();}
     /** YouTube makes this song wait, long enough to say so */
     boolean waiting;
-    /** Songs YouTube refused one after another */
+    /** Songs passed over one after another */
     int refused;
-    /** The song that already got its second try */
-    String retried="";
+    /** The song that someone picked. It isn't passed over when it doesn't play. */
+    String chosen="";
+    /** What was tried for the song `tried`: how often, and which uploads YouTube refused */
+    int tries;String tried="";final Set<String> turnedDown=new HashSet<>();
+    /** Between two attempts: the song is still wanted, and goes on at `heldAt` */
+    boolean held;long heldAt;
     /** Where the next song starts, and where this one goes on once it plays */
     long startAt,resumeAt;String startKey="";
     String asked="";long askedAt,notedAt;
@@ -59,6 +63,11 @@ public class Playback extends Service {
     void toast(String s){if(alert!=null)alert.accept(s);}
     java.util.function.BiConsumer<String,String> warn;
     void problem(String title,String detail){if(warn!=null)warn.accept(title,detail);}
+    /** A notice, with something to do about it */
+    interface Notice{void show(String title,String detail,Song cover,int icon,String action,Runnable run);}
+    Notice notice;
+    void tell(String title,String detail,Song cover,int icon,String action,Runnable run){if(notice!=null)notice.show(title,detail,cover,icon,action,run);}
+    String homeName(){return db.prefs.getString("homeName",Edition.HOME);}
     public void onCreate(){
         super.onCreate();db=new Store(this);listen=new ListenHere(db);trip=new Trip(db);route=db.prefs.getInt("route",0);hearts=new HeartSync(this);
         nearby=new Nearby(this,handler,this::sighted);room=new RoomClock(this);
@@ -128,14 +137,22 @@ public class Playback extends Service {
         long old=token++;
         if(local!=null){local.release();local=null;}
         if(!remote&&tv==null&&song!=null&&song.online())Engine.command(old,0,0);
-        remote=ready=playing=loading=waiting=advert=false;
+        remote=ready=playing=loading=waiting=advert=held=false;
     }
     void stopMusic(){noteEpisode(false);notePlay();source=null;leaveTV();startAt=0;listen.join(false);release();song=null;session.setActive(false);getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();changed();}
     long roomSequence;
     String roomRevision="";
-    void now(Song song){source=null;play(List.of(song),0,true);}
-    void play(List<Song> items,int start){play(items,start,false);}
-    void play(List<Song> items,int start,boolean single){
+    void now(Song song){source=null;picked(song);load(List.of(song),0,true);}
+    /** Someone picked this song */
+    void play(List<Song> items,int start){
+        if(items.isEmpty()||start<0||start>=items.size())return;
+        picked(items.get(start));load(items,start,false);
+    }
+    /** A whole list. Its first songs are passed over if they don't play. */
+    void playAll(List<Song> items){if(items.isEmpty())return;picked(null);load(items,0,false);}
+    private void picked(Song s){chosen=s==null?"":s.key;tried="";refused=0;room.chose();}
+    /** A song's turn, whether it was picked or came by itself */
+    private void load(List<Song> items,int start,boolean single){
         if(items.isEmpty()||start<0||start>=items.size())return;
         if(tv!=null){
             Song first=items.get(start);
@@ -146,7 +163,7 @@ public class Playback extends Service {
         // The same song going on where it was isn't another play of it.
         if(!(startAt>0&&items.get(start).equals(song)))notePlay();
         release();queue=new ArrayList<>();for(Song s:items)queue.add(db.live(s));index=start;song=queue.get(start);
-        if(!retried.equals(song.key))retried="";
+        if(!tried.equals(song.key)){tries=0;turnedDown.clear();tried=song.key;}
         long t=token;Song selection=song;
         lyrics=null;lyricNote="Looking for lyrics…";loopA=loopB=-1;duration=(long)(song.seconds*1000);
         loading=playing=true;failed=false;resume=false;
@@ -164,15 +181,72 @@ public class Playback extends Service {
             control(Store.obj("action",single?"now":"set","tracks",Song.array(selected)));
         }else if(db.file(song).isFile())localPlay();
         else if(song.online())Engine.play(this,t,song.video);
-        else Store.serial.execute(()->{
-            try{db.home("download",null,selection);handler.post(()->{if(t==token)localPlay();});}
-            catch(Exception e){handler.post(()->{if(t==token)fail("Connect at home to save this song");});}
-        });
+        else fetch(selection,t);
         loadLyrics();
         handler.postDelayed(()->{if(t==token&&!remote&&loading){waiting=true;changed();}},3000);
-        handler.postDelayed(()->{if(t==token&&!remote&&tv==null&&loading)fail("Check your connection, then tap play.");},55000);
+        handler.postDelayed(()->{if(t==token&&!remote&&tv==null&&loading){tries=3;refuse("","");}},55000);
         refill();
     }
+    // ---- Songs that only the home has
+    private final Map<String,Song> standIns=new java.util.concurrent.ConcurrentHashMap<>();
+    private boolean toldStandIn;
+    /** The online version of a song that only the home has, null if there is none. Without the catalogue it throws. */
+    private Song standIn(Song wanted)throws Exception{
+        Song known=standIns.get(wanted.key);if(known!=null)return known;
+        List<Song> found=Catalog.request(StandIn.query(wanted),null);
+        // Now and then the first answer is empty.
+        if(found.isEmpty())found=Catalog.request(StandIn.query(wanted),null);
+        Song other=StandIn.pick(wanted,found);if(other!=null)standIns.put(wanted.key,other);
+        return other;
+    }
+    /** From the home if it is there, or else its online version is taken. */
+    private void fetch(Song wanted,long t){
+        boolean home=db.online&&!wanted.remote.isEmpty();
+        Store.io.execute(()->{
+            boolean got=false;Song other=null;
+            if(home)try{db.home("download",null,wanted);got=true;}catch(Exception e){android.util.Log.w("Playback","The home didn’t send the song");}
+            if(!got)try{other=standIn(wanted);}catch(Exception e){android.util.Log.w("Playback","The catalogue is out of reach");}
+            boolean here=got;Song instead=other;
+            handler.post(()->{
+                if(t!=token||!wanted.equals(song))return;
+                if(!playing){
+                    // Paused meanwhile: play asks again, and then it is at hand.
+                    startAt=Math.max(1,resumeAt);startKey=song.key;loading=waiting=false;publish();
+                }else if(here)localPlay();
+                else if(instead!=null){
+                    swap(instead,resumeAt);
+                    if(!toldStandIn){toldStandIn=true;tell("Playing it from YouTube Music","Your own copy is at home",instead,0,null,null);}
+                }else giveUp("“"+wanted.title+"” is only at home",db.online?"It can’t be fetched right now.":"Connect to your home Wi-Fi to play it.",true);
+            });
+        });
+    }
+    /** The same recording from somewhere else, in this song's place */
+    private void swap(Song other,long at){
+        if(chosen.equals(song.key))chosen=other.key;
+        db.recent.remove(song);queue.set(index,other);
+        tried=other.key;tries=0;
+        if(at>1000){startAt=at;startKey=other.key;}
+        load(queue,index,false);
+    }
+
+    /** Disliked songs go, and the one that plays gives way to the next. */
+    void leaveOut(java.util.function.Predicate<Song> goes){
+        if(song==null||queue.isEmpty()||index>=queue.size())return;
+        boolean gone=goes.test(song);
+        if(remote){if(gone)control(Store.obj("action",index+1<queue.size()?"next":"stop"));return;}
+        List<Song> kept=new ArrayList<>(queue.subList(0,index)),later=new ArrayList<>(queue.subList(index+1,queue.size()));
+        later.removeIf(goes);
+        if(!gone){kept.add(song);kept.addAll(later);if(kept.size()<queue.size()){queue=kept;changed();}return;}
+        if(later.isEmpty()){stopMusic();return;}
+        kept.addAll(later);
+        if(playing)load(kept,index,false);else{int at=index;notePlay();release();settle(kept,at,0);}
+    }
+    /** A list put here without playing: play starts it at that second. */
+    private void settle(List<Song> list,int at,long ms){
+        queue=list;index=at;song=list.get(at);duration=(long)(song.seconds*1000);startAt=Math.max(1,ms);startKey=song.key;
+        failed=false;loopA=loopB=-1;clock(startAt);lyricNote="Looking for lyrics…";loadLyrics();publish();
+    }
+
     /** The music goes on: when the queue runs low, its source finds more. */
     void refill(){
         Source from=source;
@@ -182,7 +256,7 @@ public class Playback extends Service {
             refilling=false;
             if(source!=from||more.isEmpty())return;
             List<Song> fresh=new ArrayList<>();
-            for(Song s:more)if(!queue.contains(s)&&!fresh.contains(s)&&!db.hidden.contains(s.key))fresh.add(s);
+            for(Song s:more)if(!queue.contains(s)&&!fresh.contains(s)&&!db.unwelcome(s))fresh.add(s);
             if(fresh.isEmpty())return;
             if(remote){control(Store.obj("action","add","tracks",Song.array(fresh)));return;}
             // It had already come to its end while more was on its way.
@@ -196,14 +270,31 @@ public class Playback extends Service {
         if(tv!=null&&!s.online()){toast("Your own files play only here");return;}
         queue.add(s);if(hand!=null)hand.add(s.video);
     }
-    /** Asks YouTube for the next song while this one plays */
+    /** Asks for the next two songs while this one plays */
     void ahead(){
         if(remote||tv!=null||loading||!playing||repeat==2||song==null||position()<4000)return;
-        Song next=index+1<queue.size()?queue.get(index+1):repeat==1&&!queue.isEmpty()?queue.get(0):null;
-        if(next==null||!next.online()||db.file(next).isFile())return;
-        long now=SystemClock.elapsedRealtime();String pair=song.key+">"+next.key;
+        List<Song> next=new ArrayList<>();StringBuilder names=new StringBuilder(song.key);
+        for(int step=1;step<=2;step++){
+            int i=index+step;Song s=i<queue.size()?queue.get(i):repeat==1&&!queue.isEmpty()?queue.get(i%queue.size()):null;
+            if(s!=null&&!s.equals(song)&&!next.contains(s)&&!db.file(s).isFile()){next.add(s);names.append('>').append(s.key);}
+        }
+        if(next.isEmpty())return;
+        long now=SystemClock.elapsedRealtime();String pair=names.toString();
         if(pair.equals(asked)&&(duration-position()>50000||now-askedAt<150000))return;
-        asked=pair;askedAt=now;Engine.ahead(this,next.video);
+        asked=pair;askedAt=now;
+        for(Song s:next)if(s.online())Engine.ahead(this,s.video);else getReady(s);
+    }
+    /** A song that only the home has gets its online version before its turn, when the home is away. */
+    private void getReady(Song s){
+        if(db.online)return;
+        Store.io.execute(()->{
+            Song found;try{found=standIn(s);}catch(Exception away){return;}
+            if(found!=null)handler.post(()->{
+                int i=queue.indexOf(s);
+                if(remote||tv!=null||i<=index||queue.contains(found))return;
+                queue.set(i,found);Engine.ahead(this,found.video);changed();
+            });
+        });
     }
 
     // Episodes go on where they were left
@@ -323,9 +414,9 @@ public class Playback extends Service {
     Lost lost;
     void lose(long at){
         Lost rest=null;
-        if(playing&&song!=null&&playableHere(db.live(song))){
+        if(playing&&song!=null){
             List<Song> list=new ArrayList<>();
-            for(Song item:queue.subList(Math.max(0,Math.min(index,queue.size())),queue.size())){Song s=db.live(item);if(playableHere(s))list.add(s);}
+            for(Song item:queue.subList(Math.max(0,Math.min(index,queue.size())),queue.size()))list.add(db.live(item));
             if(!list.isEmpty())rest=new Lost(list,at);
         }
         stopMusic();
@@ -334,7 +425,7 @@ public class Playback extends Service {
     void goOn(Lost from){
         route=1;db.prefs.edit().putInt("route",route).apply();
         source=null;startKey=from.songs.get(0).key;startAt=Math.max(1,from.at);
-        play(from.songs,0);
+        playAll(from.songs);
     }
 
     // ---- Taking the sound off the home. Its queue is not touched: others may be listening.
@@ -342,40 +433,28 @@ public class Playback extends Service {
     void playHere(){
         if(!remote||song==null||fetching)return;
         Song current=db.live(song);
-        if(playableHere(current)){takeHere(null);return;}
-        // It exists only at home, so it is fetched first.
+        if(playableHere(current)){takeHere();return;}
+        // It exists only at home, so it is fetched first. Failing that, its online version plays.
         fetching=true;changed();
         Store.io.execute(()->{
-            boolean got;
-            try{db.home("download",null,current);got=true;}catch(Exception e){got=false;}
-            boolean fetched=got;
+            try{db.home("download",null,current);}catch(Exception e){android.util.Log.w("Playback","The home didn’t send the song");}
             handler.post(()->{
                 fetching=false;
-                if(remote&&song!=null){
-                    if(!song.equals(current))playHere();else takeHere(fetched?null:current);
-                }
+                if(remote&&song!=null){if(song.equals(current))takeHere();else playHere();}
                 changed();
             });
         });
     }
-    private void takeHere(Song lost){
+    /** What Discover began goes on here as well. */
+    private void takeHere(){
         long at=position();boolean on=playing;
         List<Song> list=new ArrayList<>();
-        for(Song item:queue.subList(Math.max(0,Math.min(index,queue.size())),queue.size())){
-            Song s=db.live(item);
-            // What only the home has is fetched when its turn comes, as long as the home is there.
-            if(!s.equals(lost)&&(playableHere(s)||!s.remote.isEmpty()&&db.online))list.add(s);
-        }
-        if(list.isEmpty()){problem("Can’t play “"+song.title+"” here","It couldn’t be fetched from home.");return;}
+        for(Song item:queue.subList(Math.max(0,Math.min(index,queue.size())),queue.size()))list.add(db.live(item));
+        if(list.isEmpty())return;
         route=1;db.prefs.edit().putInt("route",route).apply();
-        release();song=null;queue=new ArrayList<>();source=null;
-        Song first=list.get(0);
-        startAt=lost==null?Math.max(1,at):0;startKey=first.key;
-        if(on)play(list,0);
-        else{
-            listen.join(false);queue=list;index=0;song=first;duration=(long)(first.seconds*1000);
-            failed=false;loopA=loopB=-1;clock(startAt);lyricNote="Looking for lyrics…";loadLyrics();publish();
-        }
+        release();song=null;queue=new ArrayList<>();
+        if(on){startAt=Math.max(1,at);startKey=list.get(0).key;playAll(list);}
+        else{listen.join(false);settle(list,0,at);}
         if(on&&tookHere!=null)tookHere.run();
     }
 
@@ -428,7 +507,7 @@ public class Playback extends Service {
             public void onAdjustVolume(int d){setTVVolume(tvVolume+d*4);setCurrentVolume(tvVolume);}
         });
         toast(next.name+" plays the videos now");
-        if(here){Song now=song;queue.removeIf(s->!s.online());index=queue.indexOf(now);startAt=Math.max(1,at);startKey=song.key;if(on)play(queue,index);else{loading=playing=false;publish();}}
+        if(here){Song now=song;queue.removeIf(s->!s.online());index=queue.indexOf(now);startAt=Math.max(1,at);startKey=song.key;if(on)load(queue,index,false);else{loading=playing=false;publish();}}
         else if(song!=null){song=null;session.setActive(false);stopForeground(STOP_FOREGROUND_REMOVE);}
         changed();
     }
@@ -551,11 +630,11 @@ public class Playback extends Service {
         try{
             local=new MediaPlayer();local.setAudioAttributes(attributes());local.setWakeMode(this,PowerManager.PARTIAL_WAKE_LOCK);
             local.setDataSource(db.file(song).getAbsolutePath());local.setOnPreparedListener(m->{if(local!=m)return;
-                duration=m.getDuration();loading=false;ready=true;clock(0);
+                duration=m.getDuration();loading=waiting=false;ready=true;refused=0;clock(0);
                 if(resumeAt>0){long to=Math.min(resumeAt,duration);resumeAt=0;m.seekTo(to,MediaPlayer.SEEK_CLOSEST);clock(to);}
                 if(playing)m.start();publish();});
             local.setOnCompletionListener(m->{if(m==local)ended();});
-            local.setOnErrorListener((m,w,x)->{if(m==local)fail("Unsupported or damaged audio");return true;});
+            local.setOnErrorListener((m,w,x)->{if(m==local)giveUp("Can’t play “"+song.title+"”","The file is damaged or of a kind this phone doesn’t know.",true);return true;});
             local.prepareAsync();
         }catch(Exception e){fail("Couldn’t open this track");}
     }
@@ -576,24 +655,67 @@ public class Playback extends Service {
         }
         publish();
     }
-    /** YouTube doesn't play this song. The music goes on with the next one, unless that keeps happening. */
+    /** The song couldn't be played: it is tried again, then looked for elsewhere, before anyone hears of it. */
     void refuse(String code,String message){
-        String title="Can’t play “"+song.title+"”",said=message.split("\n")[0].trim(),low=message.toLowerCase(Locale.ROOT);
-        boolean passing=true;
+        if(song==null)return;
+        String cannot="Can’t play “"+song.title+"”",title=cannot,said=message.split("\n")[0].trim(),low=message.toLowerCase(Locale.ROOT);
+        // Whether another song may well play, and whether this one may on a second try
+        boolean goesOn=true,hiccup=false;
         if(low.contains("confirm your age"))said="YouTube only plays it after signing in.";
-        else if(low.matches("(?s).*\\bbot\\b.*")){title="YouTube wants a sign-in";said="It doesn’t trust this connection right now. Try again later.";passing=false;}
+        else if(low.matches("(?s).*\\bbot\\b.*")){title="YouTube wants a sign-in";said="It doesn’t trust this connection right now. Try again later.";goesOn=false;}
         else if(List.of("LOGIN_REQUIRED","UNPLAYABLE","ERROR").contains(code)){if(said.isEmpty())said="YouTube doesn’t offer it here.";}
-        else if(playing&&!retried.equals(song.key)){
-            // A lost connection, say. Nobody needs to hear of it if a second try works.
-            long at=position();retried=song.key;if(at>1000){startAt=at;startKey=song.key;}
-            play(queue,index);return;
+        else{goesOn=false;hiccup=true;if(said.isEmpty())said="Check your connection, then tap play.";}
+        long at=Math.max(position(),resumeAt);
+        if(!playing&&hiccup){
+            // Paused before it had come: play asks for it again, and nothing went wrong.
+            hold(at);settleHeld();return;
         }
-        else{passing=false;if(said.isEmpty())said="Check your connection, then tap play.";}
-        if(!passing||refused>=5||index+1>=queue.size()){fail(title,said);return;}
-        refused++;play(queue,index+1);problem(title,said);
+        if(!playing||!hiccup&&!goesOn){giveUp(title,said,goesOn);return;}
+        // A bad moment passes: a lost connection is worth three more tries, a refusal one.
+        if(tries<(hiccup?3:1)){
+            tries++;hold(at);long t=token;
+            handler.postDelayed(()->{if(t==token&&held){if(heldAt>1000){startAt=heldAt;startKey=song.key;}load(queue,index,false);}},new int[]{0,1500,5000}[tries-1]);
+            return;
+        }
+        if(!goesOn||!song.online()||song.podcast||turnedDown.size()>=3){giveUp(title,said,goesOn);return;}
+        // The same recording, put up by someone else
+        Song wanted=song;String head=title,why=said;
+        turnedDown.add(wanted.video);Set<String> out=new HashSet<>(turnedDown);
+        hold(at);long t=token;
+        Store.io.execute(()->{
+            Song other=null;
+            try{List<Song> found=Catalog.request(StandIn.query(wanted),null);found.removeIf(s->out.contains(s.video));other=StandIn.pick(wanted,found);}
+            catch(Exception e){android.util.Log.w("Playback","The catalogue is out of reach");}
+            Song instead=other;
+            handler.post(()->{
+                if(t!=token||!held)return;
+                if(instead!=null)swap(instead,heldAt);else giveUp(head,why,true);
+            });
+        });
     }
-    void fail(String why){fail("Playback stopped",why==null?"Tap play to try again.":why);}
-    void fail(String title,String why){clock(position());playing=loading=waiting=false;failed=true;problem(title,why);if(!remote&&tv==null&&song!=null&&song.online())Engine.command(token,0,0);publish();}
+    /** The song is still wanted while something is tried for it. */
+    private void hold(long at){
+        Engine.command(token,0,0);token++;clock(at);
+        held=loading=waiting=true;ready=false;heldAt=at;publish();
+    }
+    /** Between two attempts there is nothing to pause: play asks for the song again. */
+    private void settleHeld(){
+        token++;held=loading=waiting=playing=false;startAt=Math.max(1,heldAt);startKey=song.key;clock(startAt);publish();
+    }
+    /** Nothing helped. A song whose turn came by itself lets the next one play, a picked one says so and stays. */
+    private void giveUp(String title,String said,boolean goesOn){
+        boolean more=index+1<queue.size()||repeat==1&&queue.size()>1;
+        if(goesOn&&more&&refused<5&&!sleepEnd&&!chosen.equals(song.key)){
+            refused++;load(queue,(index+1)%queue.size(),false);problem(title,said);return;
+        }
+        fail(title,said,more);
+    }
+    void fail(String why){fail("Playback stopped",why==null?"Tap play to try again.":why,false);}
+    void fail(String title,String why,boolean more){
+        clock(position());playing=loading=waiting=held=false;failed=true;
+        if(more)tell(title,why,null,R.drawable.ic_triangle_alert,"Next song",()->skip(1));else problem(title,why);
+        if(!remote&&tv==null&&song!=null&&song.online())Engine.command(token,0,0);publish();
+    }
     void control(JSONObject cmd){room.request(cmd,null);}
     void applyRemote(JSONObject state){
         if(!remote)return;
@@ -608,6 +730,8 @@ public class Playback extends Service {
             state.optBoolean("loading")!=loading||state.optBoolean("playing")!=playing||
             state.optLong("sequence")!=roomSequence||Math.abs(position()-ms)>350;
         roomSequence=state.optLong("sequence");roomRevision=state.optString("revision");
+        // Someone else's music there: Discover doesn't add to it.
+        if(different&&!queue.isEmpty()&&!queue.contains(incoming))source=null;
         failed=false;queue=live;index=next;song=incoming;duration=total;
         loading=state.optBoolean("loading");playing=state.optBoolean("playing");
         clock(ms);
@@ -623,6 +747,7 @@ public class Playback extends Service {
         if(remote){control(Store.obj("action",playing?"stop":"start"));return;}
         if(failed||(!remote&&!playing&&duration>0&&position()>=duration-50)){play(queue,index);return;}
         resume=false;
+        if(held){settleHeld();return;}
         // Waiting to go on at its second, or not opened yet
         if(startAt>0||hand==null&&local==null&&!loading&&!song.online()){play(queue,index);return;}
         if(!playing&&tv==null&&getSystemService(AudioManager.class).requestAudioFocus(focus)!=1)return;
@@ -638,14 +763,15 @@ public class Playback extends Service {
         ms=Math.max(0,Math.min(ms,duration));if(ms<loopA||ms>loopB)loopA=loopB=-1;
         clock(ms);if(remote)control(Store.obj("action","skip","index",index,"expected",index,"revision",roomRevision,"offset",ms/1000));
         else if(startAt>0)startAt=Math.max(1,ms);
+        else if(held)heldAt=ms;
         else if(hand!=null)hand.seek(ms);
         else if(local==null&&song.online())Engine.command(token,3,ms);else if(local!=null&&ready)local.seekTo(ms,MediaPlayer.SEEK_CLOSEST);
         publish();
     }
     void previous(){if(position()>3500)seek(0);else skip(-1);}
     void skip(int n){
-        if(n>0&&playing&&!loading&&position()>1000&&position()<25000)DiscoveryTaste.learn(db,song,DiscoveryTaste.Signal.SKIP);
-        if(remote){control(Store.obj("action",n<0?"previous":"next"));return;}if(!queue.isEmpty())play(queue,Math.floorMod(index+n,queue.size()));}
+        if(n>0&&playing&&!loading&&position()>1000&&position()<25000){DiscoveryTaste.learn(db,song,DiscoveryTaste.Signal.SKIP);db.skipped(song);}
+        if(remote){control(Store.obj("action",n<0?"previous":"next"));return;}if(!queue.isEmpty()){chosen="";load(queue,Math.floorMod(index+n,queue.size()),false);}}
     void ended(){
         noteEpisode(true);notePlay();
         if(duration>40000&&position()>.8*duration)DiscoveryTaste.learn(db,song,DiscoveryTaste.Signal.FINISH);

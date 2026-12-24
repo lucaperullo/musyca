@@ -81,6 +81,14 @@ struct WithOpening<Content: View>: View {
       guard value == .done, !library.opened else { return }
       library.opened = true
       library.offerHome()
+      // The player from the net takes seconds to get ready. Now nobody waits for it.
+      Task {
+        try? await Task.sleep(for: .seconds(1))
+        OnlineAudio.warm()
+        if let song = library.startsWith { OnlineAudio.likely([song]) }
+        try? await Task.sleep(for: .seconds(8))
+        await library.lookForUpdate()
+      }
     }
     .overlay {
       if stage != .done {
@@ -242,6 +250,7 @@ struct MusicView: View {
         if value == .active {
           player.wakeTV()
           Task { await library.mixes.makeIfDue(library) }
+          if library.opened { Task { await library.lookForUpdate() } }
         }
       }
       .onChange(of: library.current?.id) { _, id in

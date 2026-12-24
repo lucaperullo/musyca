@@ -370,12 +370,10 @@ extension Library {
     commandBusy = true
     defer { commandBusy = false }
     if item.video == nil && !item.saved {
-      guard online, let live = tracks.first(where: { $0.id == item.id }), live.remote != nil else {
-        problem = "Connect to your home server to save this song."
-        return
+      if online, let live = tracks.first(where: { $0.id == item.id }), live.remote != nil {
+        await save(live, quiet: true)
       }
-      await save(live)
-      guard item.saved else { return }
+      guard item.saved else { return await playAway(item, list: queue) }
     }
     player.play(item, in: queue.filter { $0.video != nil || $0.saved })
   }

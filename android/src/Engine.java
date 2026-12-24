@@ -26,6 +26,21 @@ class Engine {
     /** The song that probably follows. YouTube makes a guest wait before it sends many songs, counted from
      * when they were asked for. Asked early, nobody hears it. Null only starts the engine. */
     static void ahead(Playback service,String video){ready(service);next(video);}
+    private static final java.util.Map<String,Long> likely=new java.util.HashMap<>();
+    /** Songs on the page that may be picked next. Asked for now, they start at once when they are. Fewer where data costs. */
+    static void likely(Playback p,java.util.List<Song> songs){
+        // Not while a picked song is on its way, and not when the music plays elsewhere
+        if(p.tv!=null||p.remote||p.route!=1&&p.db.online||p.loading&&p.playing)return;
+        long now=SystemClock.elapsedRealtime();
+        likely.values().removeIf(at->now-at>=150000);
+        android.net.ConnectivityManager net=p.getSystemService(android.net.ConnectivityManager.class);
+        int most=net.getRestrictBackgroundStatus()==android.net.ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED?0:net.isActiveNetworkMetered()?2:4;
+        for(Song s:songs){
+            if(most<=0||likely.size()>=12)return;
+            if(!s.online()||likely.containsKey(s.video)||p.db.file(s).isFile())continue;
+            most--;likely.put(s.video,now);ahead(p,s.video);
+        }
+    }
     static void play(Playback service,long token,String video){
         owner=service;ready(service);
         load(token,video);

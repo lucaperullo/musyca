@@ -9,6 +9,7 @@ import org.json.*;
 final class DiscoveryTaste {
     static final String KEY="music.discovery.v1";
     final SharedPreferences prefs;
+    final Dislikes dislikes;
     String focus;
     List<Song> history=Collections.emptyList();
     final Map<String,Double> weights=new HashMap<>();
@@ -17,7 +18,7 @@ final class DiscoveryTaste {
     enum Signal {LIKE,MORE,SKIP,HIDE,FINISH}
 
     DiscoveryTaste(Store store){
-        prefs=store.prefs;
+        prefs=store.prefs;dislikes=store.dislikes;
         try{
             JSONObject data=new JSONObject(prefs.getString(KEY,"{}"));
             JSONObject w=data.optJSONObject("weights");
@@ -119,7 +120,7 @@ final class DiscoveryTaste {
                 String artist=Catalog.clean(s.artist);
                 boolean fresh=!familiar.contains(artist);
                 if(s.seconds<40||s.seconds>=1200||s.title.isEmpty()||artist.isEmpty()||exclude.contains(s.key)
-                        ||recentArtists.contains(artist)||titles.contains(signature(s))||wide&&!fresh)continue;
+                        ||recentArtists.contains(artist)||titles.contains(signature(s))||wide&&!fresh||dislikes.never(s))continue;
                 Candidate c=candidates.computeIfAbsent(s.key,id->new Candidate());
                 if(!c.votes.add(source.key))continue;
                 double score=score(s,source,i,fresh)-(previous.contains(s)?1:0);
@@ -145,7 +146,8 @@ final class DiscoveryTaste {
     }
     private double score(Song s,Song source,int place,boolean fresh){
         return 2.2*probability(features(s,source,fresh))+1.3/(1+.12*place)+(fresh?.15:0)
-            +(source.key.equals(focus)?1.45:0)-(recent.contains(s.key)?1.6:0);
+            +(source.key.equals(focus)?1.45:0)-(recent.contains(s.key)?1.6:0)
+            -1.3*Math.min(3,dislikes.weight(s));
     }
     /** Every song of these stations, the best first. Unlike `rank`, songs the listener knows stay in. */
     List<Song> ordered(List<Song> sources,List<List<Song>> stations,List<Song> known,Set<String> hidden){
@@ -156,7 +158,7 @@ final class DiscoveryTaste {
             List<Song> station=stations.get(j);if(station==null)continue;
             for(int i=0;i<station.size();i++){
                 Song s=station.get(i);
-                if(s.seconds<40||s.seconds>1200||s.title.isEmpty()||s.artist.isEmpty()||hidden.contains(s.key))continue;
+                if(s.seconds<40||s.seconds>1200||s.title.isEmpty()||s.artist.isEmpty()||hidden.contains(s.key)||dislikes.never(s))continue;
                 Candidate c=candidates.computeIfAbsent(s.key,id->new Candidate());
                 if(!c.votes.add(source.key))continue;
                 boolean fresh=!familiar.contains(Catalog.clean(s.artist));

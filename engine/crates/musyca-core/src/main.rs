@@ -6,7 +6,10 @@
 //! its input closes. Adapted from the YMusicV4 YouTube session, as the phone apps' library is.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -35,6 +38,8 @@ struct Session {
     main: Arc<DynamicEngine>,
     host: Arc<MseHost>,
     log: Logger,
+    /// YouTube refused this session. The next song starts a new one, as YMusic does.
+    refused: Arc<AtomicBool>,
 }
 
 impl Session {
@@ -73,7 +78,7 @@ impl Session {
         let (raw, vtable) = host.attach_pointers();
         config.mse = Some(MseAttachment { host: raw, vtable, owner: host.clone() });
         let player = Arc::new(DynamicEngine::create(PLAYER.to_owned(), config).await?);
-        let session = Self { player, main, host, log };
+        let session = Self { player, main, host, log, refused: Arc::default() };
         let init = async {
             session.player.health_check().await?;
             let weak = session.player.runtime().downgrade();
@@ -120,37 +125,59 @@ impl Session {
     /// Reports the song `id` until the task is stopped.
     fn listen(&self, token: u64, id: String, out: Out) -> JoinHandle<()> {
         let engine = self.player.clone();
+        let refused = self.refused.clone();
         tokio::spawn(async move {
-            let events = out.clone();
-            let mut first = true;
-            let heard = engine
-                .listen_player("listen/player/status", move |value| {
-                    if let Some(progress) = value.get("progress").filter(|it| it["videoId"].as_str() == Some(&id)) {
-                        let _ = events.send(json!({
-                            "token": token,
-                            "position": progress.get("progress").or(progress.get("positionMs")),
-                            "duration": progress.get("duration").or(progress.get("durationMs")),
-                        }));
-                    }
-                    if let Some(state) = value.get("state") {
-                        // The last song's farewell arrives after the next one has started loading, and
-                        // the first word can still be how that song was doing.
-                        let stale = std::mem::take(&mut first) && matches!(state["newState"].as_str(), Some("ready" | "ended"));
-                        let other = stale || state["videoId"].as_str().is_some_and(|it| !it.is_empty() && it != id);
-                        if !other {
+            // The song before may still be letting go of the line: then it is "busy" for a moment.
+            let mut tries = 0;
+            let heard = loop {
+                let (events, id, refused) = (out.clone(), id.clone(), refused.clone());
+                let spoke = Arc::new(AtomicBool::new(false));
+                let (seen, mut first, mut early) = (spoke.clone(), true, false);
+                let heard = engine
+                    .listen_player("listen/player/status", move |value| {
+                        seen.store(true, Ordering::Relaxed);
+                        if let Some(progress) = value.get("progress").filter(|it| it["videoId"].as_str() == Some(&id)) {
+                            let at = progress.get("progress").or(progress.get("positionMs"));
+                            // It moves, so that first word was about this song: one asked for ahead is ready at once.
+                            if at.and_then(Value::as_f64).is_some_and(|at| at > 0.) && std::mem::take(&mut early) {
+                                let _ = events.send(json!({"token": token, "state": "ready", "playing": true}));
+                            }
+                            let _ = events.send(json!({
+                                "token": token,
+                                "position": at,
+                                "duration": progress.get("duration").or(progress.get("durationMs")),
+                            }));
+                        }
+                        if let Some(state) = value.get("state") {
+                            // The last song's farewell arrives after the next one has started loading, and
+                            // the first word can still be how that song was doing.
+                            if std::mem::take(&mut first) && matches!(state["newState"].as_str(), Some("ready" | "ended")) {
+                                early = state["newState"] == "ready" && state["playWhenReady"] != false;
+                                return;
+                            }
+                            early = false;
+                            if state["videoId"].as_str().is_some_and(|it| !it.is_empty() && it != id) {
+                                return;
+                            }
                             let _ = events.send(json!({
                                 "token": token, "state": state["newState"], "playing": state["playWhenReady"],
                                 "code": state["code"], "message": state["userMessage"],
                             }));
                         }
-                    }
-                    if value["poRejected"] == true {
-                        let _ = events.send(
-                            json!({"token": token, "state": "error", "message": "YouTube declined this stream."}),
-                        );
-                    }
-                })
-                .await;
+                        if value["poRejected"] == true {
+                            refused.store(true, Ordering::Relaxed);
+                            let _ = events.send(
+                                json!({"token": token, "state": "error", "message": "YouTube declined this stream."}),
+                            );
+                        }
+                    })
+                    .await;
+                if heard.is_ok() || spoke.load(Ordering::Relaxed) || tries == 60 {
+                    break heard;
+                }
+                tries += 1;
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            };
             if heard.is_err() {
                 let _ = out.send(json!({"token": token, "state": "error", "code": "R20018"}));
             }
@@ -203,6 +230,11 @@ async fn serve(folder: PathBuf, out: Out) {
                 old.abort();
             }
             current = token;
+            if session.as_ref().is_some_and(|session| session.refused.load(Ordering::Relaxed))
+                && let Some(old) = session.take()
+            {
+                old.close().await;
+            }
             if session.is_none() {
                 match Session::boot(&folder, volume).await {
                     Ok(booted) => session = Some(booted),

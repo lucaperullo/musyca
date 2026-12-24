@@ -18,7 +18,7 @@ enum RadioMix {
     var pool = hearts + groups.flatMap { $0 }
     var seen = Set<String>()
     // Episodes are no music to start from.
-    pool = pool.filter { $0.podcast != true && seen.insert($0.id).inserted }
+    pool = pool.filter { $0.podcast != true && seen.insert($0.id).inserted && !model.dislikes.never($0) }
     let scored = pool.map { ($0, model.seedScore($0) + Double.random(in: 0...1)) }.sorted { $0.1 > $1.1 }
     var artists = Set<String>()
     var chosen = [Video]()
@@ -46,7 +46,8 @@ enum RadioMix {
                            used: Set<String>, model: DiscoveryTaste) -> [Video] {
     guard !prior.isEmpty else { return anchors }
     let links = prior.suffix(60).compactMap { pick -> Video? in
-      guard !hidden.contains(pick.id), let video=pick.track.video, !used.contains(video.id) else {return nil}
+      guard !hidden.contains(pick.id), let video=pick.track.video, !used.contains(video.id),
+            !model.dislikes.never(video) else {return nil}
       return video
     }
     let scored = links.map { ($0, model.seedScore($0) + Double.random(in: 0...0.6)) }
@@ -78,7 +79,7 @@ enum RadioMix {
         guard stationIDs.insert(id).inserted, !artist.isEmpty, !v.title.isEmpty,
               (40..<1200).contains(v.seconds), !excluded.contains(id),
               !recentArtists.contains(artist), !titles.contains(fingerprint(v.title,v.artist)),
-              !wider || !familiar.contains(artist) else { continue }
+              !wider || !familiar.contains(artist), !model.dislikes.never(v) else { continue }
         groups[id,default:[]].append((v,seed,rank))
       }
     }
@@ -130,7 +131,8 @@ enum RadioMix {
     var ids = Set(chosen.map(\.id)).union(hidden)
     var titles = Set(chosen.map { normal($0.title) + "|" + normal($0.artist) })
     var scored: [(video: Video, value: Double)] = []
-    for entry in found.values where (40...1200).contains(entry.video.seconds) && !entry.video.title.isEmpty {
+    for entry in found.values where (40...1200).contains(entry.video.seconds) && !entry.video.title.isEmpty
+      && !model.dislikes.never(entry.video) {
       let value = model.utility(entry.video, seed: entry.seed, fresh: false, rank: entry.rank, votes: entry.votes)
       scored.append((entry.video, value))
     }

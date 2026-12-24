@@ -217,7 +217,8 @@ class Handler(BaseHTTPRequestHandler):
             user,_,key=base64.b64decode(self.headers.get("Authorization","")[6:],validate=True).decode().partition(":")
         except ValueError:
             return False
-        return user=="iphone" and (hmac.compare_digest(key.encode(),home.config["password"].encode()) or home.doors.knows(key))
+        self.owner=user=="iphone" and hmac.compare_digest(key.encode(),home.config["password"].encode())
+        return self.owner or (user=="iphone" and home.doors.knows(key))
 
     def join(self,home,length):
         if joining()!="open":return self.reply({"error":"This home wants its setup code."},403)
@@ -229,6 +230,17 @@ class Handler(BaseHTTPRequestHandler):
         print("Joined:",home.doors.devices[home.doors.mark(key)]["name"],flush=True)
         self.reply(welcome(home.config,key))
 
+    def code(self,home,length):
+        """Whether new devices are asked for a code, and choosing it. Only for those who have the setup code."""
+        if not self.owner:return self.reply({"error":"Only a device that was set up with the setup code can change this."},403)
+        if not 0<=length<=2000:raise ValueError()
+        wanted=json.loads(self.rfile.read(length)) if length else {}
+        if "code" in wanted:
+            try:home.doors.choose(wanted["code"])
+            except ValueError as why:return self.reply({"error":str(why)},400)
+            if joining()!="open" and wanted["code"] is not None:CONFIG.write_text(json.dumps({**json.loads(CONFIG.read_text()),"join":"open"},indent=2))
+        self.reply({"set":home.doors.asks()})
+
     def do_POST(self):
         home=self.server.house
         try:
@@ -236,6 +248,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=="/join":return self.join(home,n)
             if not self.welcomed(home):return self.reply({"error":"Check pairing."},401)
             if self.path=="/upload":return self.upload(home,n)
+            if self.path=="/code":return self.code(home,n)
             if not 0<=n<=playlists.MAX_BYTES:raise ValueError()
             obj=json.loads(self.rfile.read(n)) if n else {}
             if not isinstance(obj,dict):raise ValueError()

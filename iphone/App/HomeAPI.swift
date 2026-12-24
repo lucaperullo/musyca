@@ -200,6 +200,20 @@ final class HomeAPI: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     return try await decode(session.data(for: req))
   }
 
+  enum JoinCode { case look, set(String), off }
+  /// Whether new devices are asked for a code. Only a device with the home's own login may ask or change it.
+  func joinCode(_ change: JoinCode = .look) async throws -> Bool {
+    var req = try request("code", timeout: 7)
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    switch change {
+    case .look: break
+    case .set(let code): req.httpBody = try JSONSerialization.data(withJSONObject: ["code": code])
+    case .off: req.httpBody = Data(#"{"code":null}"#.utf8)
+    }
+    let answer: [String: Bool] = try await decode(session.data(for: req))
+    return answer["set"] == true
+  }
+
   func playlists(listener: String, changes: PlaylistChanges) async throws -> [Playlist] {
     var req = try request("playlists", timeout: 10)
     req.setValue(listener, forHTTPHeaderField: "X-Listener")

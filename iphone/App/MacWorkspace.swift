@@ -78,6 +78,7 @@ private struct MacPlayerBar: View {
       }.help("Now Playing  ⌘L")
         .frame(maxWidth: width >= 650 ? min(310, width * 0.23) : .infinity)
       if width >= 520 { FavouriteButton(track, library: library, compact: true) }
+      if width >= 640 { DislikeButton(library: library, song: track, compact: true) }
       HStack(spacing: 7) {
         control("backward.fill", "Previous") { Task { await library.skip(-1) } }
         Button { Task { await library.toggle() } } label: {

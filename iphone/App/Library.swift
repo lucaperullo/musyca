@@ -140,6 +140,14 @@ final class Library: ObservableObject {
   /// What was heard here, newest first
   @Published private(set) var plays: [Play] = []
   let mixes = MixStore()
+  @Published var dislikes = Dislikes.load() {
+    didSet {
+      verdicts = [:]
+      if dislikes != oldValue { dislikes.store() }
+    }
+  }
+  /// `dislikes.never`, worked out once per song
+  var verdicts: [String: Bool] = [:]
   private let playsFile = Track.directory.appendingPathComponent("plays.json")
   private var keepsPlays = true
   let outputHere = RoomOutput()
@@ -196,6 +204,10 @@ final class Library: ObservableObject {
   private var lastSpeakerContact: TimeInterval = 0
   /// The home has answered since it was last out of reach. When it has not, it is coming into reach.
   var reached = false
+  /// The music is on its way from here to the home
+  var handing: UUID?
+  /// Online versions found for songs that only the home has
+  var standIns: [String: Track] = [:]
   private let index = Track.directory.appendingPathComponent("library.json")
   var useHome: Bool { online && route != .phone }
   var current: Track? { remoteTrack ?? player.current }
@@ -249,6 +261,7 @@ final class Library: ObservableObject {
   }
 
   init() {
+    OnlineAudio.plays = { [weak self] in self?.useHome != true && self?.player.television == nil }
     player.played = { [weak self] play in self?.heard(play) }
     player.trackChanged = { [weak self] song, token in
       self?.staysHere(song)
@@ -290,6 +303,9 @@ final class Library: ObservableObject {
     guard let last = recent.first else { return tracks.first }
     return tracks.first { $0.id == last.id } ?? (last.video == nil ? tracks.first : last)
   }
+
+  /// The online song that the play button would start
+  var startsWith: Video? { current == nil && resumable?.saved != true ? resumable?.video : nil }
 
   private func press(_ key: MediaKey) async {
     let here = remoteTrack == nil && player.current != nil
@@ -478,14 +494,14 @@ final class Library: ObservableObject {
     }
   }
 
-  func save(_ song: Track) async {
+  func save(_ song: Track, quiet: Bool = false) async {
     guard busy == nil, !song.saved else { return }
     busy = "Saving \(song.title)"
     defer { busy = nil }
     do {
       try await api.download(song)
       await fetchLyrics(song)
-    } catch { problem = error.localizedDescription }
+    } catch { if !quiet { problem = error.localizedDescription } }
   }
 
   /// A song only this device has, chosen while the home has a queue: the output is here from then on,
@@ -508,7 +524,7 @@ final class Library: ObservableObject {
 
   func byline(_ song: Track) -> String {
     guard remoteTrack == nil, player.current?.id == song.id else { return song.artist }
-    return player.advert ? "Advert on the TV" : player.waiting ? "Waiting for YouTube…" : song.artist
+    return player.advert ? "Advert on the TV" : player.waiting && player.playing ? "Waiting for YouTube…" : song.artist
   }
 
   /// A TV and the home server don't both play: this device leaves "home" for the TV.
@@ -550,11 +566,8 @@ final class Library: ObservableObject {
       remoteTrack = nil
       status = nil
     }
-    if !song.saved && online { await save(song) }
-    guard song.saved else {
-      problem = "Connect at home to save this song first."
-      return
-    }
+    if !song.saved && online { await save(song, quiet: true) }
+    guard song.saved else { return await playAway(song, list: list, offset: offset) }
     player.play(song, in: list.filter(\.saved))
     if offset > 0 { player.seek(offset) }
   }
@@ -572,10 +585,17 @@ final class Library: ObservableObject {
     player.play(track, in: results.map(Track.online))
   }
 
-  // Joining a room never sends a play, seek, clear or queue replacement.
+  /// Another output, chosen by hand: the music goes along, as with any other speaker.
   func select(_ output: Output) async {
+    if output != .phone, remoteTrack == nil, player.current != nil { return await playThere(output) }
     player.leaveTV()
     if output == .phone { return await playHere() }
+    await followHome(output)
+  }
+
+  /// The home's own queue as it is. This never sends a play, seek, clear or queue replacement.
+  func followHome(_ output: Output = .automatic) async {
+    player.leaveTV()
     // Back to the home: what plays here stops.
     let back = output == .home || route == .phone
     route = output
@@ -756,6 +776,7 @@ final class Library: ObservableObject {
   func skip(_ delta: Int) async {
     if delta>0,playing,!buffering,elapsed>1,elapsed<25,let track=current {
       DiscoveryTaste.learn(track,.skip)
+      dislikes.skipped(track)
     }
     if remoteTrack == nil {
       if delta < 0 { player.previous() } else { player.next() }

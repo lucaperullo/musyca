@@ -106,6 +106,7 @@ struct MusicSearch: View {
       try Task.checkCancellation()
       found = items
       busy = false
+      OnlineAudio.likely(Array(items.prefix(3)))
     } catch {
       guard !Task.isCancelled else { return }
       busy = false

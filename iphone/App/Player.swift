@@ -23,9 +23,17 @@ final class Player: ObservableObject {
   private var waitingTask: Task<Void, Never>?
   /// Songs YouTube refused one after another
   private var refused = 0
-  /// The song that already got its second try
+  /// The song that is being tried again, and how often it was
   private var retried = ""
+  private var tries = 0
+  /// The song the person picked. It isn't swapped for the next one when it doesn't play.
+  private var chosen = ""
+  /// Recordings that YouTube refused for the song that is wanted
+  private var turnedDown: [String] = []
+  /// The recording that takes its place
+  private var swapping = ""
   private var asked = ""
+  private var lastSecond = 0
   private var askedAt = 0.0
   private var readyAt: Double?
   /// Where the song goes on once it can
@@ -72,6 +80,8 @@ final class Player: ObservableObject {
   private var lastPublished = -1
   private var loadingTask = UIBackgroundTaskIdentifier.invalid
   private var waitingForPlay = false
+  /// Playing, or about to: a song from the net says "not yet" for a moment while it starts
+  var wantsToPlay: Bool { playing || (isOnline && waitingForPlay && !ranOut) }
   private var resumeAfterInterruption = false
   private var observers: [NSObjectProtocol] = []
   private var isOnline = false
@@ -113,6 +123,10 @@ final class Player: ObservableObject {
         guard let self, !self.isOnline, time.seconds.isFinite else { return }
         self.elapsed = max(0, time.seconds)
         self.listen()
+        if Int(self.elapsed) != self.lastSecond {
+          self.lastSecond = Int(self.elapsed)
+          self.ahead()
+        }
         if let seconds = self.audio.currentItem?.duration.seconds, seconds.isFinite, seconds > 0,
           self.duration != seconds
         {
@@ -190,7 +204,22 @@ final class Player: ObservableObject {
     replaced?()
     queue = list
     index = list.firstIndex(of: song) ?? 0
+    chosen = song.id
     load(from: from)
+  }
+
+  /// Disliked songs go, and the one that plays gives way to the next.
+  func leaveOut(_ goes: (Track) -> Bool) {
+    guard current != nil, queue.indices.contains(index) else { return }
+    let now = queue[index]
+    let later = queue[(index + 1)...].filter { !goes($0) }
+    if !goes(now) {
+      if later.count != queue.count - index - 1 { queue = Array(queue[...index]) + later }
+      return
+    }
+    queue = Array(queue[..<index]) + later
+    if later.isEmpty { return stop() }
+    load()
   }
 
   /// A song put here without playing: play starts it at that second.
@@ -392,7 +421,11 @@ final class Player: ObservableObject {
     ranOut = false
     readyAt = nil
     let song = queue[index]
-    if retried != song.id { retried = "" }
+    if retried != song.id {
+      retried = song.id
+      tries = 0
+      if swapping != song.id { turnedDown = [] }
+    }
     resumeAt = from ?? (song.video?.podcast == true ? places.place(song.video!.id) : nil)
     practice(nil)
     if sleepMode == .afterSong && current?.id != song.id { setSleep(.off) }
@@ -504,24 +537,31 @@ final class Player: ObservableObject {
     }
   }
 
-  private var following: Track? {
-    if repeatMode == .song { return nil }
-    if queue.indices.contains(index + 1) { return queue[index + 1] }
-    return repeatMode == .queue ? queue.first : nil
+  /// The two songs after this one that come from the net
+  private var upcoming: [Video] {
+    if repeatMode == .song || queue.count < 2 { return [] }
+    return (1...2).compactMap { step -> Video? in
+      let i = index + step
+      let song = queue.indices.contains(i) ? queue[i] : repeatMode == .queue ? queue[i % queue.count] : nil
+      guard let song, let video = song.video, song.id != current?.id, !song.travelCopy else { return nil }
+      return video
+    }
   }
 
-  /// Asks for the next song 4 s into this one, and again near its end if that answer has gone stale.
+  /// Asks for the next two songs 4 s into this one, and again near its end if the answers have gone stale.
   private func ahead() {
     let now = ProcessInfo.processInfo.systemUptime
-    guard television == nil, isOnline, playing, !buffering, let readyAt, now - readyAt >= 4,
-      let current, let next = following, let video = next.video, next.id != current.id, !next.travelCopy
+    guard television == nil, playing, !buffering, let current,
+      isOnline ? readyAt.map({ now - $0 >= 4 }) == true : elapsed >= 4
     else { return }
-    let pair = current.id + ">" + video.id
+    let next = upcoming
+    guard !next.isEmpty else { return }
+    let pair = current.id + ">" + next.map(\.id).joined(separator: ">")
     let stale = duration > 0 && duration - elapsed <= 50 && now - askedAt > 150
     guard pair != asked || stale else { return }
     asked = pair
     askedAt = now
-    OnlineAudio.next(video.id)
+    for video in next { OnlineAudio.next(video.id) }
   }
 
   private func fail(_ text: String) {
@@ -530,22 +570,78 @@ final class Player: ObservableObject {
     if !covered { show(MusicNotice(title: "Playback stopped", detail: text, icon: MusicNotice.warning)) }
   }
 
-  /// The engine can't play it. The music goes on with the next one, unless that keeps happening.
+  /// The engine couldn't play it: tried again, then looked for elsewhere, before anyone hears of it.
   private func refuse(_ code: String?, _ message: String?, wanted: Bool) {
     guard let song = current else { return }
     let trouble = PlayTrouble(song: song.title, code: code, message: message)
-    if trouble.hiccup && wanted && retried != song.id {
-      retried = song.id
-      return load(from: elapsed > 1 ? elapsed : nil)
+    let at = elapsed > 1 ? elapsed : nil
+    if !wanted && trouble.hiccup {
+      // Paused before it had come: it is asked for again with play, and nothing went wrong.
+      held = at ?? 0
+      return publish()
     }
-    let notice = MusicNotice(title: trouble.title, detail: trouble.detail, icon: MusicNotice.warning)
+    guard wanted, trouble.hiccup || trouble.goesOn else { return giveUp(song, trouble) }
+    // A bad moment passes: a lost connection is worth three more tries, a refusal one.
+    if tries < (trouble.hiccup ? 3 : 1) {
+      tries += 1
+      return after([0, 1.5, 5][min(tries - 1, 2)], song) { $0.load(from: at) }
+    }
+    // The same recording, put up by someone else
+    guard trouble.goesOn, let video = song.video, video.podcast != true, turnedDown.count < 3 else {
+      return giveUp(song, trouble)
+    }
+    turnedDown.append(video.id)
+    let refused = turnedDown
+    hold()
+    Task {
+      let found = (try? await Catalog.find(StandIn.query(song))) ?? []
+      guard current?.id == song.id, playing, queue.indices.contains(index), queue[index].id == song.id else { return }
+      guard let other = StandIn.pick(song, from: found.filter { !refused.contains($0.id) }) else {
+        return giveUp(song, trouble)
+      }
+      let track = Track.online(other)
+      if chosen == song.id { chosen = track.id }
+      swapping = track.id
+      queue[index] = track
+      load(from: at)
+    }
+  }
+
+  /// The song is still wanted while something is tried for it.
+  private func hold() {
+    playing = true
+    buffering = true
+    waitingForPlay = true
+    wait(true)
+    publish()
+  }
+  private func after(_ seconds: Double, _ song: Track, _ next: @escaping (Player) -> Void) {
+    if seconds == 0 { return next(self) }
+    hold()
+    Task { [weak self] in
+      try? await Task.sleep(for: .seconds(seconds))
+      guard let self, current?.id == song.id, playing, buffering else { return }
+      next(self)
+    }
+  }
+
+  /// Nothing helped. A song whose turn came by itself lets the next one play, a chosen one says so and stays.
+  private func giveUp(_ song: Track, _ trouble: PlayTrouble) {
+    wait(false)
+    playing = false
+    buffering = false
+    var notice = MusicNotice(title: trouble.title, detail: trouble.detail, icon: MusicNotice.warning)
     let more = queue.indices.contains(index + 1) || (repeatMode == .queue && queue.count > 1)
-    if trouble.goesOn && more && refused < 5 && sleepMode != .afterSong {
+    if trouble.goesOn && more && refused < 5 && sleepMode != .afterSong && chosen != song.id {
       refused += 1
       next()
       show(notice)
     } else {
       streamError = trouble.title + ". " + trouble.detail
+      if more {
+        notice.action = "Next song"
+        notice.run = { [weak self] in self?.next() }
+      }
       if !covered { show(notice) }
       publish()
     }
@@ -589,6 +685,7 @@ final class Player: ObservableObject {
   func jump(to position: Int) {
     guard queue.indices.contains(position) else { return }
     index = position
+    chosen = queue[position].id
     load()
   }
 

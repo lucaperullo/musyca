@@ -116,9 +116,10 @@ class Panel extends FrameLayout {
         hero=a.at(this,a.cover(current,small?4:16),small?side:(w-size)/2,small?header:top+34+extra/4,size,size);
         hero.setElevation(a.dp(11));if(!playing&&!small){hero.setScaleX(.93f);hero.setScaleY(.93f);}
         int tx=small?side+62:side;
-        title=a.at(this,a.text(current.title,small?17:21,UI.WHITE,700),tx,header,w-tx-120,28);
-        byline=a.at(this,a.text(p.byline(),small?15:18,0xbfffffff,430),tx,header+28,w-tx-116,24);
-        a.at(this,a.heart(current),w-122,header+3,45,46);
+        title=a.at(this,a.text(current.title,small?17:21,UI.WHITE,700),tx,header,w-tx-156,28);
+        byline=a.at(this,a.text(p.byline(),small?15:18,0xbfffffff,430),tx,header+28,w-tx-156,24);
+        a.at(this,a.heart(current),w-155,header+3,45,46);
+        a.at(this,a.thumb(current,UI.WHITE),w-111,header+4,41,44);
         ImageView options=a.at(this,a.button("More",R.drawable.ic_ellipsis,UI.WHITE,10,()->a.songMenu(current)),w-67,header+7,38,38);
         options.setTag("optical");options.setBackground(UI.shape(0x22ffffff,a.dp(19),0));
         if(mode==1){

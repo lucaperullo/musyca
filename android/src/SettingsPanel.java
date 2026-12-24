@@ -67,6 +67,8 @@ final class SettingsPanel extends FrameLayout {
         chips.addView(here,0,new FrameLayout.LayoutParams(1,a.dp(42)));
 
         sc=a.add(column,new ScrollView(a),-1,0);a.scrollRate(sc);sc.setVerticalScrollBarEnabled(false);
+        // What is scrolled away doesn't show behind the title.
+        sc.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->v.setClipBounds(new Rect(0,0,r-l,b-t)));
         body=a.box(false);body.setPadding(a.dp(20),a.dp(20),a.dp(20),a.dp(a.bottom+40));sc.addView(body);
         fill();
         names.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r!=or)mark(false);});
@@ -161,7 +163,28 @@ final class SettingsPanel extends FrameLayout {
         LinearLayout search=panel(0);
         line(search,"Podcasts","Search also finds shows and episodes",flip("Podcasts",a.podcasts(),on->{a.db.prefs.edit().putBoolean("podcasts",on).apply();a.show=null;a.talking=false;if(a.tab==3)a.showTab(3);}));
         heading("Discover",false);
-        toggle(panel(0),"Keep the music coming","Adds new songs as you get to the end of the mix","continuousDiscovery",()->a.render(false));
+        LinearLayout discover=panel(0);
+        toggle(discover,"Keep the music coming","Adds new songs as you get to the end of the mix","continuousDiscovery",()->a.render(false));
+        rule(discover);disliked(discover);
+    }
+    private boolean showDisliked;
+    /** What was disliked, and the way back */
+    private void disliked(LinearLayout card){
+        LinearLayout part=a.add(card,a.box(false),-1,-2);Runnable[] draw=new Runnable[1];
+        draw[0]=()->{
+            part.removeAllViews();Dislikes all=a.db.dislikes;
+            int songs=all.songs.size(),artists=all.artists.size();
+            String said=(songs==0?"":songs==1?"1 song":songs+" songs")+(songs>0&&artists>0?" and ":"")+(artists==0?"":artists==1?"1 artist":artists+" artists");
+            line(part,"Disliked",said.isEmpty()?"Nothing yet. Use the thumb beside a song.":said,
+                all.empty()?new Space(a):pill(showDisliked?"Hide":"Show",0,()->{showDisliked=!showDisliked;draw[0].run();}));
+            if(!showDisliked)return;
+            List<String> names=new ArrayList<>(all.artists.values());names.sort(String.CASE_INSENSITIVE_ORDER);
+            for(String name:names){rule(part);line(part,name,"Artist",pill("Allow",0,()->{a.db.dislikes(a.db.dislikes.on(name));draw[0].run();if(a.expanded)a.dirtyUI=true;else a.render(false);}));}
+            for(Dislikes.Entry e:all.songs.subList(0,Math.min(60,songs))){
+                rule(part);line(part,e.title,e.artist,pill("Allow",0,()->{a.db.dislikes(a.db.dislikes.without(e.key));draw[0].run();if(a.expanded)a.dirtyUI=true;else a.render(false);}));
+            }
+        };
+        draw[0].run();
     }
 
     void television(){
@@ -377,6 +400,25 @@ final class SettingsPanel extends FrameLayout {
             a.add(links,pill(link[0],0,()->{try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(link[1])));}catch(Exception e){a.toast(link[1]);}}),-2,34);
         }
         for(String text:Edition.ABOUT)words(all,text,13,11).setGravity(Gravity.CENTER);
+        if(Updates.here())updates();
+    }
+    /** What is new, and whether the app looks for it by itself */
+    private void updates(){
+        LinearLayout card=panel(20),state=a.add(card,a.box(false),-1,-2);
+        Runnable draw=()->{
+            state.removeAllViews();Updates.Found next=Updates.found;
+            if(next!=null){
+                int part=Updates.progress;
+                TextView go=pill(part>=0?part+" %":"Update",part>=0?0:R.drawable.ic_download,()->Updates.fetch(a));go.setEnabled(part<0);
+                line(state,Edition.NAME+" "+next.version+" is here",next.weight()+". Android asks you before it installs.",go);
+                rule(state);line(state,"What’s new","On the page of this version",pill("Read",0,()->open(next.page)));
+            }else line(state,Updates.looking?"Looking for a new version…":Updates.unreachable?"Couldn’t look for a new version":a.db.prefs.contains("updatesLooked")?"This is the newest version":"New versions",
+                Updates.unreachable?"Check your connection and try again.":"",Updates.looking?new Space(a):pill("Look now",R.drawable.ic_rotate_cw,()->Updates.look(a,true)));
+        };
+        draw.run();Updates.changed=()->{if(state.isAttachedToWindow())draw.run();};
+        rule(card);toggle(card,"Look by itself","Asks GitHub once a day","updates",null);
+    }
+    private void open(String page){try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(page)));}catch(Exception e){a.toast(page);}
     }
 
     // The pieces

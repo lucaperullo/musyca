@@ -16,6 +16,17 @@ with it first. Many people make a second Apple ID for this.
 3. On the iPhone, open **Settings → General → VPN & Device Management**, choose your Apple ID and trust it.
 4. If iOS asks for Developer Mode, turn it on in **Settings → Privacy & Security**.
 
+### New versions
+
+With AltStore or [SideStore](https://sidestore.io) on your iPhone, open Musyca's **Settings → About** and tap
+**Add** beside "Updates through AltStore". From then on AltStore tells you about every new version, and one tap
+installs it. You can also add this address under **Sources** yourself:
+
+    https://lucaperullo.github.io/musyca/altstore.json
+
+Without them, Musyca still tells you about a new version. Install its file the way you did the first time. Your
+library stays.
+
 ## With Xcode
 
 1. Follow "Build it" in the [README](../README.md) for the `iphone` folder and open `Musyca.xcodeproj`.

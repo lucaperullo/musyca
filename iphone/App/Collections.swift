@@ -100,6 +100,10 @@ struct PlayActions: View {
     #if targetEnvironment(macCatalyst)
     .frame(maxWidth: 345)
     #endif
+    .task(id: songs.first?.id) {
+      try? await Task.sleep(for: .milliseconds(600))
+      if !Task.isCancelled { OnlineAudio.likely(songs.prefix(2).filter { !$0.saved }.compactMap(\.video)) }
+    }
   }
 }
 
@@ -162,6 +166,11 @@ struct MusicRow<Trailing: View>: View {
       RoundedRectangle(cornerRadius: 12).fill(.primary.opacity(hovered ? 0.09 : current ? 0.05 : 0))
         .padding(.horizontal, -7)
     }.onHover { hovered = $0 }
+    .task(id: hovered) {
+      guard hovered, !song.saved, let video = song.video else { return }
+      try? await Task.sleep(for: .milliseconds(250))
+      if !Task.isCancelled { OnlineAudio.likely([video]) }
+    }
     #endif
   }
 }
@@ -318,7 +327,7 @@ struct LibraryPage: View {
             if library.remoteTrack != nil { PlayHereButton(library: library, small: true) }
           }.padding(.top, -7)
         }
-        if library.online { SpeakerCard(library: library, room: library.speakers).padding(.top, 5) }
+        if library.online { SpeakerCard(library: library, room: library.speakers, player: player).padding(.top, 5) }
         if let busy = library.busy {
           HStack {
             ProgressView().controlSize(.small)

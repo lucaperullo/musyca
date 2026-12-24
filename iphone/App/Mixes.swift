@@ -267,7 +267,8 @@ struct MixMaker {
     for (id, entry) in found {
       let video = entry.video
       guard !ids.contains(id), !taste.hidden.contains(id), Taste.lengths.contains(video.seconds),
-        !video.title.isEmpty, !video.artist.isEmpty, !mine.contains(fingerprint(video.title, video.artist))
+        !video.title.isEmpty, !video.artist.isEmpty, !mine.contains(fingerprint(video.title, video.artist)),
+        !model.dislikes.never(video)
       else { continue }
       let value = model.utility(
         video, seed: entry.seed, fresh: RadioMix.normal(video.artist) != key, rank: entry.rank, votes: entry.votes)

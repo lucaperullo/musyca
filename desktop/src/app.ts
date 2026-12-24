@@ -129,6 +129,8 @@ class Musyca {
   private refused = 0;
   /** The song that already got its second try. */
   private retried = "";
+  /** The song that someone picked. It isn't passed over when YouTube refuses it. */
+  private chosen = "";
   /** What the engine was last asked to prepare. */
   private asked = { from: "", id: "", at: 0 };
   /** Where an episode goes on once it plays. */
@@ -215,7 +217,12 @@ class Musyca {
     document.addEventListener("visibilitychange", look);
   }
   /** The launch is over and the window can be used. */
-  settle() { this.opened = true; this.offerHome(); }
+  settle() {
+    this.opened = true;
+    this.offerHome();
+    // The player takes seconds to get ready. This way the first song needn't wait for it.
+    setTimeout(() => system.core({ do: "warm" }), 1_000);
+  }
 
   change<K extends keyof Settings>(key: K, value: Settings[K]) {
     this.settings = { ...this.settings, [key]: value };
@@ -366,6 +373,7 @@ class Musyca {
       if (this.shared) this.route = "here";
       this.localQueue = queue;
       this.index = index;
+      this.chosen = queue[index].key;
       this.load();
       if (open) this.expand(true);
     } catch (error) { this.problem("This song couldn’t play", error); }
@@ -388,6 +396,7 @@ class Musyca {
     if (!this.queue[position]) return;
     if (this.shared) return this.control("select", { index: position });
     this.index = position;
+    this.chosen = this.localQueue[position]?.key ?? "";
     this.load();
   }
 
@@ -475,6 +484,10 @@ class Musyca {
       system.core({ do: "stop", token: this.token });
       return this.load(at > 1 ? at : 0);
     }
+    if (passing && this.chosen === this.here!.key && this.index + 1 < this.localQueue.length) {
+      this.fail(detail, title);
+      return this.show({ title, detail, icon: "alert", action: "Next song", run: () => void this.next() });
+    }
     if (!passing || this.refused >= 5 || this.index + 1 >= this.localQueue.length) return this.fail(detail, title);
     this.refused++;
     // Otherwise the engine's first word about the next song is still this refusal.
@@ -484,15 +497,17 @@ class Musyca {
     this.show({ title, detail, icon: "alert" });
   }
 
-  /** Asks YouTube for the next song while this one plays. A guest has to wait for many songs, counted
+  /** Asks YouTube for the next two songs while this one plays. A guest has to wait for many songs, counted
    * from when they were asked for, and this way nobody hears it. */
   private ahead() {
-    const next = this.repeat === "song" ? null : this.localQueue[this.index + 1] ?? (this.repeat === "queue" ? this.localQueue[0] : null);
-    if (!next?.video || !this.here || this.tv || this.loading || !this.wanted || this.elapsed < 4) return;
+    if (this.repeat === "song" || !this.here || this.tv || this.loading || !this.wanted || this.elapsed < 4) return;
+    const list = this.localQueue, song = (step: number) => list[this.index + step] ?? (this.repeat === "queue" ? list[(this.index + step) % list.length] : undefined);
+    const ids = [...new Set([song(1), song(2)].flatMap((it) => (it?.video && it.key !== this.here!.key ? [it.video.id] : [])))];
+    if (!ids.length) return;
     const { from, id, at } = this.asked, again = this.length - this.elapsed < 50 && now() - at > 150;
-    if (from === this.here.key && id === next.video.id && !again) return;
-    this.asked = { from: this.here.key, id: next.video.id, at: now() };
-    system.core({ do: "next", id: next.video.id });
+    if (from === this.here.key && id === ids.join() && !again) return;
+    this.asked = { from: this.here.key, id: ids.join(), at: now() };
+    for (const it of ids) system.core({ do: "next", id: it });
   }
 
   /** The music goes on: when the queue runs low, its source finds more. */

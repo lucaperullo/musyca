@@ -233,7 +233,7 @@ struct QueueStack: View {
       .animation(reduced ? nil : .smooth(duration: 0.24), value: list.map(\.id))
       .sheet(isPresented: $adding) {
         NavigationStack {
-          RoomSearch(local: !shared, library: library).toolbar { Button("Done") { adding = false } }
+          RoomSearch(local: !shared, library: library, room: room).toolbar { Button("Done") { adding = false } }
         }
       }
       .confirmationDialog(

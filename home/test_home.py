@@ -98,6 +98,15 @@ class LocalHostTest(unittest.TestCase):
                     self.assertTrue(knock("Another One") is True)
                     terminal("code","--off")
                     self.assertTrue(knock() is True)
+                    # The same from an app that was set up with the setup code, but not from one that joined
+                    guest=base64.b64encode(("iphone:"+call("join",dict(device="ef"*16,name="Guest"),auth="")["password"]).encode()).decode()
+                    self.assertEqual(call("code"),{"set":False})
+                    self.assertEqual(call("code",dict(code="Garden 7")),{"set":True})
+                    self.assertEqual(knock(),(403,"code"))
+                    for body,auth,number in ((dict(code="mine"),guest,403),(dict(code="abc"),None,400)):
+                        with self.assertRaises(urllib.error.HTTPError) as failure:call("code",body,**({"auth":auth} if auth else {}))
+                        self.assertEqual(failure.exception.code,number)
+                    self.assertEqual(call("code",dict(code=None)),{"set":False})
                     subprocess.run([sys.executable,"-B",home.__file__,"join","closed"],check=True)
                     for request,code in ((lambda:call("songs",auth=fresh),401),(lambda:call("join",dict(device="ab"*16),auth=""),403)):
                         with self.assertRaises(urllib.error.HTTPError) as failure:request()

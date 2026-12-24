@@ -142,8 +142,9 @@ abstract class UI extends Activity {
                 case "Move up" -> R.drawable.ic_arrow_up;
                 case "Move down" -> R.drawable.ic_arrow_down;
                 case "This phone" -> R.drawable.ic_smartphone;
+                case "Dislike" -> R.drawable.ic_thumbs_down;
                 case "Laptop speakers · home files" -> R.drawable.ic_laptop;
-                default -> 0;
+                default -> name.startsWith("Never suggest ")?R.drawable.ic_x:0;
             };
             if(glyph!=0)add(row,icon(glyph,colour,0),21,21);
             if(i+1<names.size()){View divider=add(items,new View(this),-1,1,14,0,14,0);divider.setBackgroundColor(0x10ffffff);}

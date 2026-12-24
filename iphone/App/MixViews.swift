@@ -67,14 +67,15 @@ final class MixStore: ObservableObject {
 
 extension Library {
   var taste: Taste {
-    Taste(
-      favourites: favourites.songs, plays: plays, own: playlists.lists.flatMap(\.tracks), library: tracks,
-      hidden: discovery.hidden)
+    let own = playlists.lists.flatMap(\.tracks)
+    let out = (tracks + own + plays.compactMap(\.song)).filter(unwelcome).map(\.id)
+    return Taste(
+      favourites: favourites.songs, plays: plays, own: own, library: tracks, hidden: discovery.hidden.union(out))
   }
   /// A mix as it is shown: hidden songs never appear.
   func shown(_ mix: Mix) -> Playlist {
     let hidden = discovery.hidden
-    return Playlist(name: mix.name, tracks: resolved(mix.tracks.filter { !hidden.contains($0.id) }))
+    return Playlist(name: mix.name, tracks: resolved(mix.tracks.filter { !hidden.contains($0.id) && !unwelcome($0) }))
   }
   /// The mix as its cover shows it, one picture each.
   func face(_ mix: Mix) -> Playlist {

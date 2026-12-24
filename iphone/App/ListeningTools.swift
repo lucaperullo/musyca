@@ -133,6 +133,7 @@ struct QueueActions: View {
         library.player.enqueue(track, next: false)
       }
     }
+    DislikeActions(song: track, library: library)
   }
 }
 

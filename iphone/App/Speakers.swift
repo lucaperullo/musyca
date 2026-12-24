@@ -48,7 +48,15 @@ final class Speakers: ObservableObject {
 struct SpeakerCard: View {
   @ObservedObject var library: Library
   @ObservedObject var room: Speakers
+  @ObservedObject var player: Player
   @State private var open = false
+  /// What plays here while the home is silent: a tap takes it there
+  private var mine: Track? {
+    guard library.remoteTrack == nil, room.snapshot?.playing != true, let song = player.current,
+      library.homeCanPlay(library.resolved([song])[0])
+    else { return nil }
+    return song
+  }
   var body: some View {
     HStack(spacing: 12) {
       Button {
@@ -57,10 +65,12 @@ struct SpeakerCard: View {
         HStack(spacing: 12) {
           Image(systemName: "waveform").font(.title2).foregroundStyle(.mint)
           VStack(alignment: .leading, spacing: 3) {
-            Text(room.current(library)?.title ?? Output.houseSpeakers).font(
+            Text(mine == nil ? room.current(library)?.title ?? Output.houseSpeakers : Output.houseSpeakers).font(
               .subheadline.weight(.semibold))
             Text(
-              room.current(library) == nil
+              mine != nil
+                ? "Go on with “\(mine?.title ?? "")” there"
+                : room.current(library) == nil
                 ? "Shared queue · Add songs"
                 : "\(Output.house) · "
                   + (room.snapshot?.loading == true
@@ -71,7 +81,10 @@ struct SpeakerCard: View {
           Spacer(minLength: 0)
         }.contentShape(.rect)
       }.buttonStyle(.plain)
-      if let s = room.snapshot, room.current(library) != nil {
+      if mine != nil {
+        Button("Play there", systemImage: "play.fill") { Task { await library.playThere() } }
+          .disabled(library.commandBusy)
+      } else if let s = room.snapshot, room.current(library) != nil {
         Button(
           s.playing ? "Pause speakers" : "Play speakers",
           systemImage: s.playing ? "pause.fill" : "play.fill"
@@ -185,7 +198,7 @@ struct SpeakerRoom: View {
           if let song = room.current(library) {
             if library.route == .phone {
               Button("Follow server in Now Playing", systemImage: "hifispeaker.2.fill") {
-                Task { await library.select(.automatic) }
+                Task { await library.followHome() }
               }
             }
             transport(state, song)

@@ -171,55 +171,5 @@ final class Upcoming extends LinearLayout {
             }
         });
     }
-    void picker(){
-        Dialog sheet=new Dialog(a);sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout layout=a.box(false);a.pad(layout,19,14);
-        LinearLayout header=a.add(layout,a.box(true),-1,52);
-        a.add(header,a.text("Add to queue",22,UI.WHITE,720),0,-1);
-        a.add(header,a.tap(a.label("Done",16,UI.PINK),sheet::dismiss),60,-1);
-        EditText field=a.add(layout,new EditText(a),-1,48);
-        field.setBackground(UI.shape(UI.SOFT,a.dp(16),0x22ffffff));a.pad(field,14,0);
-        field.setTextSize(15);field.setSingleLine();field.setHint("YouTube Music or home files");
-        ScrollView sc=a.add(layout,new ScrollView(a),-1,0);a.scrollRate(sc);
-        LinearLayout matches=a.box(false);sc.addView(matches);
-        sheet.setContentView(layout);Window window=sheet.getWindow();
-        window.setBackgroundDrawable(UI.shape(0xff1d1d20,a.dp(32),0));window.setGravity(Gravity.BOTTOM);
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);sheet.show();
-        window.setLayout(a.dp(a.sw),a.dp(a.sh-a.bottom-a.top-40));
-        field.addTextChangedListener(new TextWatcher(){
-            int job;
-            public void beforeTextChanged(CharSequence s,int x,int y,int z){}
-            public void onTextChanged(CharSequence s,int x,int y,int z){}
-            public void afterTextChanged(Editable e){
-                int request=++job;String q=e.toString().trim();
-                matches.removeAllViews();
-                Set<Song> set=new LinkedHashSet<>();
-                for(Song item:a.db.files)if((shared?!item.remote.isEmpty():a.db.file(item).exists())&&
-                    (item.title+" "+item.artist).toLowerCase(Locale.ROOT).contains(q.toLowerCase(Locale.ROOT)))set.add(item);
-                if(q.isEmpty())for(Song song:a.db.recent)if(song.online())set.add(song);
-                for(Song s:set)result(s);
-                if(q.length()<2)return;
-                a.handler.postDelayed(()->{if(job!=request||!sheet.isShowing())return;
-                    Store.io.execute(()->{
-                        try{
-                            List<Song> songs=Catalog.request(q,null);
-                            a.runOnUiThread(()->{if(request==job&&sheet.isShowing())for(Song s:songs)result(s);});
-                        }catch(Exception ex){a.runOnUiThread(()->{if(request==job&&sheet.isShowing())a.toast("Search unavailable");});}
-                    });
-                },240);
-            }
-            void result(Song s){
-                LinearLayout row=a.add(matches,a.tap(a.box(true),()->{
-                    if(shared)room.enqueue(s);
-                    else{p.queue.add(s);redraw(true);}
-                    sheet.dismiss();
-                }),-1,64);
-                a.add(row,a.cover(s,10),48,48);a.gap(row,10);
-                LinearLayout text=a.add(row,a.box(false),0,-2);
-                a.add(text,a.text(s.title,16,UI.WHITE,600),-1,22);a.add(text,a.text(s.artist,13,UI.GREY,440),-1,20);
-                a.add(row,a.icon(R.drawable.ic_add_circle,UI.PINK,10),44,44);
-            }
-        });
-        field.setText("");
-    }
+    void picker(){new AddSongs(a,shared,()->redraw(true));}
 }

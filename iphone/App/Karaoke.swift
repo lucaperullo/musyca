@@ -198,6 +198,7 @@ struct NowPlaying: View {
         .layoutPriority(1)
       Spacer(minLength: 0)
       FavouriteButton(track, library: library)
+      DislikeButton(library: library, song: track)
       Menu {
         if player.practiceLine != nil {
           Button("Stop looping", systemImage: "repeat.1") { player.practice(nil) }

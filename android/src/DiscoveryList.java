@@ -28,7 +28,7 @@ final class DiscoveryList extends ListView {
         footer=owner.box(false);
         footer.setPadding(owner.dp(20),owner.dp(10),owner.dp(20),owner.dp(owner.bottom+(owner.player.song==null?112:186)));
         addFooterView(footer,null,false);
-        for(Song song:app.suggestions)if(!app.db.hidden.contains(song.key))shown.add(song);
+        for(Song song:app.suggestions)if(!app.db.unwelcome(song))shown.add(song);
         setAdapter(rows);
         updateFooter();
         setOnScrollListener(new OnScrollListener(){

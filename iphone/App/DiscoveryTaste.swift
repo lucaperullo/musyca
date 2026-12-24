@@ -12,8 +12,10 @@ struct DiscoveryTaste {
   private let defaults: UserDefaults
   private static let key = "music.discovery.v1"
   private var state: State
+  let dislikes: Dislikes
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
+    dislikes = .load(defaults)
     state = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(State.self,from:$0) } ?? State()
   }
   private func store() {
@@ -65,6 +67,7 @@ struct DiscoveryTaste {
     let p = prediction(features(song,seed,fresh))
     let fatigue = state.recent.contains("yt-"+song.id) ? 1.6 : 0
     return 2.2*p + 1.3/(1+0.12*Double(rank)) + log(Double(votes))*0.54 + (fresh ? 0.15 : 0) - fatigue
+      - 1.3 * min(3, dislikes.weight(song))
   }
   mutating func presented(_ picks: [Suggestion], sources: [Video]) {
     for pick in picks.prefix(15) {

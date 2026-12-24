@@ -85,7 +85,11 @@ class Store {
     }
     final List<Played> plays=new ArrayList<>();
     final List<Made> made=new ArrayList<>();
-    private final SharedPreferences history;
+    private final SharedPreferences history,unwanted;
+    /** What this person doesn't want to hear */
+    volatile Dislikes dislikes=new Dislikes();
+    /** Whether a song is one of these, worked out once per song */
+    private final Map<String,Boolean> verdicts=new HashMap<>();
     final Context ctx;
     final SharedPreferences prefs;
     final List<Song> files=new ArrayList<>(), hearts=new ArrayList<>(), recent=new ArrayList<>();
@@ -100,7 +104,7 @@ class Store {
     static JSONObject obj(Object... a){JSONObject o=new JSONObject();for(int i=0;i<a.length;i+=2)put(o,(String)a[i],a[i+1]);return o;}
     static void put(JSONObject o,String k,Object v){try{o.put(k,v);}catch(Exception e){throw new IllegalArgumentException(e);}}
     Store(Context c){
-        ctx=c;prefs=c.getSharedPreferences(PREFS,0);history=c.getSharedPreferences("plays",0);
+        ctx=c;prefs=c.getSharedPreferences(PREFS,0);history=c.getSharedPreferences("plays",0);unwanted=c.getSharedPreferences("dislikes",0);
         host=prefs.getString("host",HomeRoute.NAME);
         listener=prefs.getString("listener",(UUID.randomUUID().toString()+UUID.randomUUID()).replace("-",""));
         prefs.edit().putString("listener",listener).apply();
@@ -111,7 +115,7 @@ class Store {
             mixes.addAll(Mix.read(new JSONArray(prefs.getString("lists","[]"))));
             for(String k:new String[]{"dirty","deleted","hidden"})(k.equals("dirty")?dirty:k.equals("deleted")?deleted:hidden).addAll(prefs.getStringSet(k,Collections.emptySet()));
         }catch(Exception e){throw new IllegalStateException("Music storage error",e);}
-        readPlays();readMade();
+        readPlays();readMade();readDislikes();
     }
     private void readPlays(){
         String saved=history.getString("list",null);
@@ -151,6 +155,40 @@ class Store {
     }
     /** A song of the library by its key */
     Song song(String key){for(Song s:files)if(s.key.equals(key))return s;return null;}
+    private static List<String> strings(JSONArray a){List<String> out=new ArrayList<>();if(a!=null)for(int i=0;i<a.length();i++)out.add(a.optString(i));return out;}
+    private void readDislikes(){
+        try{
+            JSONObject o=new JSONObject(unwanted.getString("list","{}")),off=o.optJSONObject("artists");
+            List<Dislikes.Entry> songs=new ArrayList<>();List<Dislikes.Skip> skips=new ArrayList<>();Map<String,String> artists=new LinkedHashMap<>();
+            JSONArray a=o.optJSONArray("songs"),b=o.optJSONArray("skips");
+            if(a!=null)for(int i=0;i<a.length();i++){
+                JSONObject s=a.getJSONObject(i);
+                songs.add(new Dislikes.Entry(s.getString("key"),s.optString("title"),s.optString("artist"),strings(s.optJSONArray("kin")),strings(s.optJSONArray("kinArtists"))));
+            }
+            if(b!=null)for(int i=0;i<b.length();i++){JSONObject s=b.getJSONObject(i);skips.add(new Dislikes.Skip(s.getString("key"),s.optString("by"),s.getLong("at")));}
+            if(off!=null)for(Iterator<String> it=off.keys();it.hasNext();){String k=it.next();artists.put(k,off.getString(k));}
+            dislikes=new Dislikes(songs,skips,artists,Map.of());
+        }catch(Exception damaged){android.util.Log.w("Dislikes","The dislikes couldn’t be read");}
+    }
+    void dislikes(Dislikes next){
+        dislikes=next;verdicts.clear();
+        notes.execute(()->{
+            JSONArray songs=new JSONArray(),skips=new JSONArray();
+            for(Dislikes.Entry e:next.songs)songs.put(obj("key",e.key,"title",e.title,"artist",e.artist,"kin",new JSONArray(e.kin),"kinArtists",new JSONArray(e.kinArtists)));
+            for(Dislikes.Skip x:next.skips)skips.put(obj("key",x.key,"by",x.by,"at",x.at));
+            unwanted.edit().putString("list",obj("songs",songs,"skips",skips,"artists",new JSONObject(next.artists)).toString()).apply();
+        });
+    }
+    /** Sets what this person likes against the dislikes, as it is now */
+    void weigh(){
+        if(dislikes.empty()&&dislikes.skips.isEmpty())return;
+        dislikes=dislikes.loving(Maker.book(this).love());verdicts.clear();
+    }
+    void skipped(Song s){if(!s.podcast)dislikes(dislikes.skipped(s,System.currentTimeMillis()/1000));}
+    /** A song that never comes up by itself. A favourite may, unless this person disliked that very song. */
+    boolean unwelcome(Song s){
+        return hidden.contains(s.key)||dislikes.contains(s.key)||!hearts.contains(s)&&verdicts.computeIfAbsent(s.key,k->dislikes.never(s));
+    }
     private void readMade(){
         try{
             JSONArray all=new JSONArray(prefs.getString("mixes","[]"));

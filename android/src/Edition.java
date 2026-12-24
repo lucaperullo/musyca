@@ -9,5 +9,6 @@ final class Edition {
     };
     static final String[][] LINKS={{"Source code","https://github.com/lucaperullo/musyca"},{"YMusic V4","https://github.com/ymusic-io/YMusicV4"},{"LRCLIB","https://lrclib.net"}};
     static final String LYRICS="Sends the song’s title and artist to LRCLIB, and nothing else";
+    static final String UPDATES="https://api.github.com/repos/lucaperullo/musyca/releases/latest",PACKAGE="Musyca-android.apk";
     private Edition(){}
 }

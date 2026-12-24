@@ -71,7 +71,7 @@ final class Alerts extends FrameLayout {
         b.animate().alpha(1).translationY(0).setDuration(390).setInterpolator(TabLens.spring(22,.74,.39)).setUpdateListener(v->invalidate()).start();
         b.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         b.announceForAccessibility(title+" "+detail);
-        postDelayed(timeout,run==null&&!trouble?3100:4900);
+        postDelayed(timeout,run!=null?7000:trouble?4900:3100);
     }
     protected void dispatchDraw(Canvas canvas){
         if(bubble==null||material==null||!canvas.isHardwareAccelerated()||bubble.getWidth()==0){

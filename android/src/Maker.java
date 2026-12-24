@@ -12,7 +12,11 @@ final class Maker {
         List<Song> liked=new ArrayList<>(db.hearts),listed=new ArrayList<>(),others=new ArrayList<>(db.files);
         for(Mix m:db.mixes)listed.addAll(m.songs);
         liked.removeIf(s->s.podcast);listed.removeIf(s->s.podcast);
-        return new Mixes.Book<>(plays,liked,listed,others,new HashSet<>(db.hidden),System.currentTimeMillis()/1000,ZoneId.systemDefault());
+        // A favourite may always appear, whatever its artist.
+        Set<String> out=new HashSet<>(db.hidden);
+        for(Mixes.Play<Song> p:plays)if(db.unwelcome(p.song))out.add(p.song.key);
+        for(List<Song> all:List.of(listed,others))for(Song s:all)if(db.unwelcome(s))out.add(s.key);
+        return new Mixes.Book<>(plays,liked,listed,others,out,System.currentTimeMillis()/1000,ZoneId.systemDefault());
     }
     /** The stations of these songs, three at a time; null where one couldn't be had */
     static List<List<Song>> stations(List<Song> seeds){
@@ -47,6 +51,7 @@ final class Maker {
         String day=LocalDate.now().toString();
         int used=day.equals(db.prefs.getString("askedDay",""))?db.prefs.getInt("asked",0):0;
         if(p.making||only==null&&(day.equals(db.prefs.getString("madeDay",""))||used>=Mixes.REQUESTS))return;
+        db.weigh();
         Mixes.Book<Song> book=book(db);
         if(!book.anything()){
             // Without a favourite or a play nobody sees any of it.

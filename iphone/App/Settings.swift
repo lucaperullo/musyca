@@ -74,7 +74,7 @@ struct SettingsPane: View {
       Group {
         switch section {
         case .look: LookSettings(library: library, close: close)
-        case .sound: SoundSettings()
+        case .sound: SoundSettings(library: library)
         case .tv: TVSettings(library: library, player: library.player)
         case .home: HomeSettings(library: library, room: room, nearby: library.nearby)
         case .library: LibrarySettings(library: library, room: room, hearts: hearts, lists: library.playlists)
@@ -424,6 +424,7 @@ private struct Swatch: View {
 // MARK: - Sound and lyrics
 
 private struct SoundSettings: View {
+  @ObservedObject var library: Library
   @AppStorage(OpeningSound.setting) private var launchSound = true
   @AppStorage(LyricSize.setting) private var size = LyricSize.medium
   @AppStorage("lyricsOnline") private var online = true
@@ -447,6 +448,8 @@ private struct SoundSettings: View {
       SettingsHeading("Discover").padding(.top, 24)
       VStack(spacing: 0) {
         SettingsChoice(label: "Keep the music coming", detail: "Adds new songs as you get to the end of the mix", on: $continuous)
+        SettingsRule()
+        DislikeSettings(library: library)
       }.panel()
     }
   }
@@ -606,6 +609,7 @@ private struct AboutSettings: View {
         Text(.init(text)).font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.center)
           .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
       }
+      UpdateSettings()
     }.tint(.white).padding(.horizontal, 8).frame(maxWidth: .infinity)
   }
 }

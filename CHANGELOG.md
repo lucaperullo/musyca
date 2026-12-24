@@ -1,5 +1,22 @@
 # Changes
 
+## 1.3.0
+
+- **New versions come to you.** Musyca on phones and Mac looks for a newer version once a day and says so. On
+  Android one tap fetches it, checks that it is whole and from the same maker, and Android installs it. On an
+  iPhone, AltStore or SideStore install it with one tap. You can turn the looking off in Settings, About.
+- **A song you choose is never skipped.** After a hiccup Musyca tries again. On phones and Mac it then looks for
+  the same recording from someone else. If nothing helps it says so and waits for you.
+- **Songs start sooner.** The player gets ready when the app opens, and the next two songs are asked for early.
+- **Dislike.** A thumb beside each song in Discover takes it away for good and makes similar ones rarer. More
+  dislikes take an artist or a kind of music away, unless you listen to it a lot. Allow them again in Settings.
+- **Songs that only your home has** play from YouTube Music while you are away, if the same recording is there.
+- **The list goes along.** Choose your home while files of yours play, and they go on there at the same second.
+- **Your home's code from the app.** On an iPhone or Mac that joined Musyca Home with its setup code, Settings, Home
+  sets, changes or removes the code that new devices are asked for.
+- **Add songs** offers whole playlists, Discover, recent songs and favourites, and stays open.
+- Windows and Linux get the faster, steadier player. Updates, dislikes and the rest are on phones and Mac first.
+
 ## 1.2.0
 
 - **A home that says it is there.** Musyca Home now announces itself in your Wi-Fi. The apps offer to join it

@@ -146,42 +146,89 @@ extension Library {
   }
 }
 
+/// Adds to the queue that plays, here or at home: anything the app knows, whole playlists as well.
 struct RoomSearch: View {
   var local = false
   @ObservedObject var library: Library
-  @Environment(\.dismiss) var dismiss
+  @ObservedObject var room: Speakers
   @State private var term = ""
   @State private var found: [Track] = []
   @State private var busy = false
   @State private var failed = false
-  var items: [Track] {
-    let files = library.tracks.filter {
-      (local ? $0.saved : $0.remote != nil)
-        && (term.isEmpty || ($0.title + " " + $0.artist).localizedCaseInsensitiveContains(term))
-    }
-    return files + (term.isEmpty ? library.recent.filter { $0.video != nil } : found)
+  @State private var added = Set<String>()
+
+  private struct Shelf: Identifiable {
+    let name: String
+    let songs: [Track]
+    var id: String { name }
   }
+  private func fits(_ song: Track) -> Bool { local ? song.video != nil || song.saved : library.homeCanPlay(song) }
+  private var shelves: [Shelf] {
+    var seen = Set<String>()
+    func shelf(_ name: String, _ songs: [Track], _ most: Int = .max) -> Shelf {
+      Shelf(name: name, songs: Array(library.resolved(songs).filter { fits($0) && seen.insert($0.id).inserted }.prefix(most)))
+    }
+    let all: [Shelf]
+    if term.isEmpty {
+      all = [
+        shelf("Discover", library.discovery.displayed.map(\.track), 15), shelf("Recently played", library.recent, 15),
+        shelf("Favourites", library.favourites.songs), shelf("Your songs", library.tracks),
+      ]
+    } else {
+      let own = library.tracks + library.favourites.songs + library.playlists.lists.flatMap(\.tracks) + library.recent
+      all = [
+        shelf("Yours", own.filter { ($0.title + " " + $0.artist).localizedCaseInsensitiveContains(term) }),
+        shelf("YouTube Music", found),
+      ]
+    }
+    return all.filter { !$0.songs.isEmpty }
+  }
+
+  private func add(_ songs: [Track], as id: String) {
+    let songs = Array(songs.prefix(100))
+    if !local { library.addToRoom(songs) } else if songs.count == 1 { library.player.enqueue(songs[0], next: false) } else {
+      library.player.append(songs)
+    }
+    added.insert(id)
+  }
+  private func row(_ title: String, _ detail: String, cover: Track, id: String, add songs: [Track]) -> some View {
+    Button { add(songs, as: id) } label: {
+      HStack {
+        Cover(track: cover, radius: 8).frame(width: 48, height: 48)
+        VStack(alignment: .leading) {
+          Text(title).font(.headline)
+          Text(detail).foregroundStyle(.secondary)
+        }.lineLimit(1)
+        Spacer()
+        Image(systemName: added.contains(id) ? "checkmark.circle.fill" : "plus.circle.fill")
+          .foregroundStyle(added.contains(id) ? .mint : .pink)
+      }.contentShape(.rect)
+    }.buttonStyle(.plain).disabled(!local && room.busy).accessibilityHint("Adds to the queue")
+  }
+
   var body: some View {
     List {
       if busy { ProgressView() }
       if failed { Text("Search unavailable. Try again.") }
-      ForEach(items) { song in
-        Button {
-          if local { library.player.enqueue(song, next: false) } else { library.addToRoom([song]) }
-          dismiss()
-        } label: {
-          HStack {
-            Cover(track: song, radius: 8).frame(width: 48, height: 48)
-            VStack(alignment: .leading) {
-              Text(song.title).font(.headline)
-              Text(song.artist).foregroundStyle(.secondary)
-            }.lineLimit(1)
-            Spacer()
-            Image(systemName: "plus.circle.fill").foregroundStyle(.pink)
-          }
-        }.buttonStyle(.plain)
+      let lists = library.playlists.lists.filter { list in
+        term.isEmpty && list.tracks.contains { fits(library.resolved([$0])[0]) }
       }
-    }.navigationTitle("Add to queue").searchable(text: $term, prompt: "YouTube Music or home files")
+      if !lists.isEmpty {
+        Section("Playlists") {
+          ForEach(lists) { list in
+            let songs = library.resolved(list.tracks).filter(fits)
+            if let first = songs.first {
+              row(list.name, "Add " + (songs.count == 1 ? "1 song" : "\(songs.count) songs"), cover: first, id: list.id.uuidString, add: songs)
+            }
+          }
+        }
+      }
+      ForEach(shelves) { shelf in
+        Section(shelf.name) {
+          ForEach(shelf.songs) { song in row(song.title, song.artist, cover: song, id: song.id, add: [song]) }
+        }
+      }
+    }.navigationTitle("Add to queue").searchable(text: $term, prompt: "Any song on YouTube Music, or yours")
       .task(id: term) {
         found = []
         busy = false

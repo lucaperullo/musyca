@@ -210,39 +210,122 @@ extension Library {
 
   var homeName: String { UserDefaults.standard.string(forKey: "pairedHomeName") ?? Edition.home }
 
-  /// The home, chosen while this device plays: a silent home takes the queue over at the same second.
-  func playThere() async {
-    let song = player.current, queue = Array(player.queue.dropFirst(player.index)), at = player.position
-    let playing = player.playing
-    let items = Array(queue.filter(homeCanPlay).prefix(100))
-    guard let state = try? await api.control("status") else { return await select(.home) }
-    reached = true
-    // Others are listening there, or this song only plays here.
-    if state.playing || !playing || items.first?.id != song?.id {
-      return await select(.home)
+  /// The home, chosen while this device or its TV plays: it goes on there with the same song at the same
+  /// second, and what comes after it. What played there before can be brought back.
+  func playThere(_ output: Output = .home) async {
+    guard !commandBusy, handing == nil else { return }
+    guard player.current != nil else { return await followHome(output) }
+    commandBusy = true
+    defer { commandBusy = false }
+    let before: Status
+    do { before = try await api.control("status") } catch {
+      // The music stays here. "Automatic" is kept for when the home is back.
+      reached = false
+      if output == .automatic { route = output }
+      player.show(
+        MusicNotice(title: "Can’t reach \(homeName)", detail: "Your music stays here", icon: MusicNotice.warning))
+      return
     }
-    route = .home
+    guard let song = player.current else { return await followHome(output) }
+    let list = resolved(Array(player.queue.dropFirst(player.index)))
+    let items = Array(list.filter(homeCanPlay).prefix(100))
+    guard player.wantsToPlay, !items.isEmpty else {
+      let at = items.first?.id == song.id ? player.position : 0
+      await followHome(output)
+      player.show(
+        items.isEmpty
+          ? MusicNotice(
+            title: "This song only plays here", detail: "\(homeName) plays what you choose next", icon: "hifispeaker.2.fill")
+          : MusicNotice(
+            title: song.title, detail: "Was paused here", icon: "hifispeaker.2.fill", cover: song, action: "Play there",
+            run: { Task { await self.hand(items, of: list, to: output, at: at, instead: before) } }))
+      return
+    }
+    await hand(items, of: list, to: output, instead: before)
+  }
+
+  private func hand(_ items: [Track], of list: [Track], to output: Output, at: Double? = nil, instead before: Status) async {
+    let other = before.playing ? resolved(before.tracks ?? []) : [], otherAt = before.elapsed
+    let fromFeed = discovery.following
     do {
-      follow(try await api.control("set", ["tracks": try serverItems(items)]))
+      var state = try await api.control("set", ["tracks": try serverItems(items)])
+      reached = true
+      // YouTube can keep the home waiting. Until it has sound, the music goes on here.
+      if at == nil && player.playing {
+        let turn = UUID()
+        handing = turn
+        commandBusy = false
+        player.show(MusicNotice(title: "Moving to \(homeName)…", detail: "It goes on here until then", icon: "hifispeaker.2.fill"))
+        for _ in 0..<70 where state.loading == true || !state.playing {
+          try await Task.sleep(for: .milliseconds(400))
+          // Something else was chosen, here or there.
+          guard handing == turn, player.current != nil else { return }
+          state = speakers.snapshot ?? state
+          guard state.tracks?.first?.id == items.first?.id else { return }
+        }
+        guard handing == turn else { return }
+        handing = nil
+        commandBusy = true
+      }
+      // It went on here meanwhile.
+      let place = items.firstIndex { $0.id == player.current?.id }
+      let playing = player.wantsToPlay || at != nil
+      let second = at ?? (place == nil ? 0 : player.position + (player.playing ? 0.6 : 0))
+      if (place ?? 0) > 0 || second > 1 {
+        state = try await api.control("skip", ["index": place ?? 0, "offset": Int(second.rounded())])
+      }
+      player.leaveTV()
       player.stop()
-      if at > 1 { await command("skip", ["index": 0, "offset": Int(at)]) }
+      route = output
+      follow(state)
+      if fromFeed { discovery.carried(items, of: list) }
+      // It was paused here while it moved.
+      if !playing { follow(try await api.control("stop")) }
+      guard other.indices.contains(before.currentIndex) else { return }
+      player.show(
+        MusicNotice(
+          title: "Playing on \(homeName)", detail: "Instead of \(other[before.currentIndex].title)",
+          icon: "hifispeaker.2.fill", action: "Undo",
+          run: { Task { await self.giveBack(other, index: before.currentIndex, at: otherAt) } }))
+    } catch {
+      handing = nil
+      problem = error.localizedDescription
+    }
+  }
+
+  /// The home gets back what it played, and the music from here goes on here.
+  private func giveBack(_ other: [Track], index: Int, at: Double) async {
+    await playHere()
+    let from = max(0, min(index, other.count - 100))
+    do {
+      let items = try serverItems(Array(other.dropFirst(from).prefix(100)))
+      receiveSpeakerState(try await api.control("set", ["tracks": items]))
+      receiveSpeakerState(try await api.control("skip", ["index": index - from, "offset": Int(at)]))
+      player.show(
+        MusicNotice(title: "\(homeName) plays its music again", detail: "Yours goes on here", icon: "hifispeaker.2.fill"))
     } catch { problem = error.localizedDescription }
   }
 
   /// Takes the sound off the home: the same song at the same second, and what comes after it. The home
   /// goes on, others may be listening.
   func playHere() async {
+    if handing != nil {
+      handing = nil
+      player.dismissNotice()
+      return speakers.command(self, "stop")
+    }
     guard remoteTrack != nil, let status else {
       route = .phone
       joined = false
       return
     }
     let list = resolved(Array(playbackQueue.dropFirst(currentIndex))), at = elapsed
-    let playing = status.playing
+    let playing = status.playing, fromFeed = discovery.following
     route = .phone
     joined = false
     detachPlayer()
     await takeOver(list, at: at, playing: playing)
+    if fromFeed && player.current != nil { discovery.carried(player.queue, of: list) }
     if playing && player.current != nil {
       player.show(
         MusicNotice(
@@ -259,39 +342,79 @@ extension Library {
     await takeOver(list, at: at, playing: true)
   }
 
-  /// Songs that exist only at home are fetched first. What can't be fetched is left out.
-  private func takeOver(_ list: [Track], at: Double, playing: Bool) async {
-    func fetched(_ song: Track) async -> Bool {
-      if song.video != nil || song.saved { return true }
-      guard song.remote != nil else { return false }
+  /// A song that only the home has, chosen where the home can't be asked for it: its online version plays.
+  func playAway(_ song: Track, list: [Track], offset: Double = 0) async {
+    let place = list.firstIndex { $0.id == song.id } ?? 0
+    let rest = list.isEmpty ? [song] : Array(list.dropFirst(place).prefix(100))
+    let mine = busy == nil
+    if mine { busy = "Looking for \(song.title)" }
+    defer { if mine { busy = nil } }
+    // "Play" and "Shuffle" start with the first one that plays. A chosen song isn't swapped for the next.
+    await takeOver(rest, at: offset, playing: true, only: place > 0 || list.count < 2)
+  }
+
+  /// The song as it plays on this device: what only the home has is fetched there, or else its online version is
+  /// taken. It throws when the catalogue can't be reached.
+  private func playable(_ song: Track) async throws -> Track? {
+    if song.video != nil || song.saved { return song }
+    if online && song.remote != nil {
       try? await api.download(song)
-      return song.saved
+      if song.saved { return song }
     }
+    if let known = standIns[song.id] { return known }
+    var results = try await Catalog.find(StandIn.query(song))
+    // Now and then the first answer is empty.
+    if results.isEmpty { results = try await Catalog.find(StandIn.query(song)) }
+    let found = StandIn.pick(song, from: results).map(Track.online)
+    standIns[song.id] = found
+    return found
+  }
+
+  /// The list goes on here. What can't be had is left out, unless only its first song was asked for.
+  private func takeOver(_ list: [Track], at: Double, playing: Bool, only: Bool = false) async {
+    let route = route, before = player.current?.id
     var rest = list[...]
-    var first: Track?
+    var first: Track?, chosen: Track?
     var offset = at
     while first == nil, let song = rest.popFirst() {
-      if await fetched(song) { first = song } else { offset = 0 }
+      first = try? await playable(song)
+      chosen = song
+      if first == nil {
+        offset = 0
+        if only { break }
+      }
     }
     // Something else was chosen while it loaded.
-    guard route == .phone, remoteTrack == nil, player.current == nil || player.queue.isEmpty else { return }
+    guard self.route == route, remoteTrack == nil, player.current?.id == before else { return }
     guard let first else {
-      problem = "These songs can’t be fetched from home right now."
+      player.show(
+        MusicNotice(
+          title: only ? "“\(list.first?.title ?? "")” is only at home" : "These songs are only at home",
+          detail: online ? "It can’t be fetched right now." : "Connect to your home Wi‑Fi to play \(only ? "it" : "them").",
+          icon: MusicNotice.warning))
       return
     }
-    let ready = [first] + rest.filter { $0.video != nil || $0.saved }
-    if playing { player.play(first, in: ready, from: offset) } else { player.wait(first, in: ready, at: offset) }
-    let waiting = rest.filter { $0.video == nil && !$0.saved }
-    guard !waiting.isEmpty else { return }
+    let later = Array(rest)
+    var ready = later.map { $0.video != nil || $0.saved ? $0 : nil }
+    let queue = [first] + ready.compactMap { $0 }
+    if playing { player.play(first, in: queue, from: offset) } else { player.wait(first, in: queue, at: offset) }
+    if first.id != chosen?.id {
+      player.show(MusicNotice(title: "Playing it from YouTube Music", detail: "Your own copy is at home", icon: "icloud.fill"))
+    }
+    guard ready.contains(where: { $0 == nil }) else { return }
     Task {
-      for song in waiting {
-        guard await fetched(song), let place = list.firstIndex(of: song) else { continue }
-        // Before the first of the later ones, as long as this is still that queue.
-        let later = Set(list.dropFirst(place + 1).map(\.id))
-        guard player.queue.contains(where: { $0.id == first.id }), !player.queue.contains(where: { $0.id == song.id })
-        else { return }
-        let position = player.queue.indices.first { $0 > player.index && later.contains(player.queue[$0].id) }
-        player.queue.insert(song, at: position ?? player.queue.endIndex)
+      for (i, song) in later.enumerated() where ready[i] == nil {
+        // Without the catalogue the others can't be found either.
+        let answer: Track?
+        do { answer = try await playable(song) } catch { return }
+        guard let next = answer else { continue }
+        // In its place, as long as this is still that queue.
+        guard player.queue.contains(where: { $0.id == first.id }) else { return }
+        guard !player.queue.contains(where: { $0.id == next.id }) else { continue }
+        ready[i] = next
+        let after = Set(ready.dropFirst(i + 1).compactMap { $0?.id })
+        let position = player.queue.indices.first { $0 > player.index && after.contains(player.queue[$0].id) }
+        player.queue.insert(next, at: position ?? player.queue.endIndex)
       }
     }
   }

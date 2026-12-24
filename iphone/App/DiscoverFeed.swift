@@ -20,7 +20,7 @@ final class DiscoveryFeed: ObservableObject {
   private var ticket = 0
   private var task: Task<Void, Never>?
   /// The queue came from here
-  private var following = false
+  private(set) var following = false
   /// Songs already given to the queue or passed over when it started
   private var seen = Set<String>()
   private var sent = Set<String>()
@@ -35,6 +35,7 @@ final class DiscoveryFeed: ObservableObject {
   private var continuous: Bool { UserDefaults.standard.object(forKey: "continuousDiscovery") as? Bool ?? true }
   var hidden: Set<String> {
     Set((UserDefaults.standard.string(forKey: "hiddenDiscoveries") ?? "").split(separator: ",").map(String.init))
+      .union(library.dislikes.songs.map(\.id))
   }
   private var playlists: [Playlist] {
     library.playlists.lists.filter { $0.seeds.contains { $0.video != nil && !$0.episode } }
@@ -49,7 +50,7 @@ final class DiscoveryFeed: ObservableObject {
   var request: String { "\(active)/\(wider)/\(generation)/\(options.count > 1)" }
   var displayed: [Suggestion] {
     let ids = hidden
-    return picks.filter { !ids.contains($0.id) }
+    return picks.filter { !ids.contains($0.id) && !library.neverSuggested($0.track) }
   }
 
   func start() {
@@ -75,6 +76,7 @@ final class DiscoveryFeed: ObservableObject {
   }
 
   private func fetch(_ turn: Int) async {
+    library.weighDislikes()
     let key = requested
     let appending = loaded == key && !picks.isEmpty
     let prior = appending ? picks : []
@@ -145,6 +147,16 @@ final class DiscoveryFeed: ObservableObject {
     let taken = library.remoteTrack == nil ? songs : Array(songs.prefix(100))
     seen = Set(picks.map(\.id)).subtracting(songs.map(\.id)).union(taken.map(\.id))
     sent = Set(taken.map(\.id))
+    looked = ""
+    failed = ""
+    top()
+  }
+  /// The feed's queue changed between this device and the home. What didn't go along can come later.
+  func carried(_ songs: [Track], of all: [Track]) {
+    following = true
+    let ids = Set(songs.map(\.id))
+    seen.subtract(Set(all.map(\.id)).subtracting(ids))
+    sent = ids
     looked = ""
     failed = ""
     top()

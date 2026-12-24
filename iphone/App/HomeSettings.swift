@@ -15,6 +15,11 @@ struct HomeSettings: View {
   @State private var trying = false
   @State private var forgetting = false
   @State private var level: Double?
+  /// Whether new devices need a code. Unknown on a home that is too old for it, or that only lets this device listen.
+  @State private var guarded: Bool?
+  @State private var choosing = false
+  @State private var newCode = ""
+  @State private var codeFault: String?
   private var state: Status? { room.snapshot }
   private var online: Bool { library.online && state != nil }
   private var current: Track? { room.current(library) }
@@ -95,6 +100,21 @@ struct HomeSettings: View {
         SettingsPill(trying ? "Connecting…" : "Reconnect", icon: "arrow.clockwise", action: connect).disabled(trying)
       }
       SettingsRule()
+      if let guarded {
+        SettingsLine(
+          label: "Code for new devices",
+          detail: guarded ? "Asked once, when a device joins" : "Off · Everyone in this network can join"
+        ) {
+          HStack(spacing: 7) {
+            if guarded { SettingsPill("Turn off") { change(.off) } }
+            SettingsPill(guarded ? "Change" : "Set a code") {
+              codeFault = nil
+              choosing = true
+            }
+          }
+        }
+        SettingsRule()
+      }
       SettingsLine(label: Edition.homeSpeakers, detail: speakers) { AirPlay().frame(width: 44, height: 44) }
       if nearby.paired {
         SettingsRule()
@@ -109,6 +129,14 @@ struct HomeSettings: View {
     ) {
       Button("Forget", role: .destructive) { library.forgetHome() }
     }
+    .task(id: online) { if online { guarded = try? await HomeAPI.shared.joinCode() } }
+    .alert("A code for \(homeName)", isPresented: $choosing) {
+      TextField("Code", text: $newCode).textInputAutocapitalization(.never).autocorrectionDisabled()
+      Button("Cancel", role: .cancel) { newCode = "" }
+      Button("Save") { change(.set(newCode)) }
+    } message: {
+      Text(codeFault ?? "4 to 32 letters or digits. New devices type it once. Those that joined before stay connected.")
+    }
     Button { withAnimation(.smooth(duration: 0.25)) { open.toggle() } } label: {
       HStack(spacing: 6) {
         Text("Change the connection")
@@ -119,6 +147,28 @@ struct HomeSettings: View {
       VStack(alignment: .leading, spacing: 11) {
         code("Setup code", action: "Connect")
         SettingsNote("Pairing shares your favourites and pending imports with that home.")
+      }
+    }
+  }
+  private func change(_ wish: HomeAPI.JoinCode) {
+    Task {
+      do {
+        guarded = try await HomeAPI.shared.joinCode(wish)
+        newCode = ""
+        if case .set = wish {
+          library.player.show(
+            MusicNotice(title: "\(homeName) has a code", detail: "New devices are asked for it once", icon: "checkmark"))
+        }
+      } catch {
+        guard case .set = wish else {
+          library.player.show(
+            MusicNotice(title: "The code is still on", detail: error.localizedDescription, icon: MusicNotice.warning))
+          return
+        }
+        codeFault = error.localizedDescription
+        // Once the question before has closed
+        try? await Task.sleep(for: .milliseconds(450))
+        choosing = true
       }
     }
   }

@@ -39,6 +39,7 @@ public class Main extends UI {
         public void onServiceConnected(ComponentName n,IBinder b){
             player=((Playback.Link)b).player();db=player.db;speakers=new Speakers(Main.this);player.speakerListener=speakers::receive;player.notifyUI=Main.this::update;player.hearts.onChange=Main.this::updateHearts;
             player.alert=Main.this::toast;
+            player.notice=alerts::show;
             player.warn=(title,detail)->alerts.show(title,detail,null,R.drawable.ic_triangle_alert,null,null);
             player.hearts.remoteChange=(song,added)->{
                 if(alerts.enabled("sharedNotices"))alerts.show(added?"New shared favourite":"Removed from Favourites",song.title,song,R.drawable.ic_heart_fill,null,null);
@@ -47,6 +48,10 @@ public class Main extends UI {
             player.joinedHome=Main.this::joined;player.asksCode=Main.this::askHomeCode;player.tookHere=Main.this::tookHere;
             player.homeStays=Main.this::stays;player.homeLost=Main.this::showLost;
             began=SystemClock.elapsedRealtime();handler.postDelayed(Main.this::makeMixes,20000);
+            handler.postDelayed(()->{if(visible)Updates.look(Main.this,false);},9000);
+            Updates.recall(Main.this);
+            // The first song needn't wait for the player to start.
+            handler.postDelayed(()->{if(player!=null)Engine.ahead(player,null);},1000);
             player.room.visible(visible);update();sync(false);homesChanged();
         }
         public void onServiceDisconnected(ComponentName n){player=null;}
@@ -80,10 +85,10 @@ public class Main extends UI {
         else if(tab!=0)showTab(0);else moveTaskToBack(true);
     }
     protected void onDestroy(){
-        if(player!=null){player.trip.onChange=null;player.notifyUI=null;player.speakerListener=null;player.hearts.onChange=null;player.hearts.remoteChange=null;player.alert=null;player.warn=null;player.homesChanged=player.homeReached=player.madeChanged=player.tookHere=player.homeStays=player.homeLost=null;player.joinedHome=null;player.asksCode=null;}handler.removeCallbacksAndMessages(null);if(connected)unbindService(connection);super.onDestroy();
+        if(player!=null){player.trip.onChange=null;player.notifyUI=null;player.speakerListener=null;player.hearts.onChange=null;player.hearts.remoteChange=null;player.alert=null;player.warn=null;player.notice=null;player.homesChanged=player.homeReached=player.madeChanged=player.tookHere=player.homeStays=player.homeLost=null;player.joinedHome=null;player.asksCode=null;}handler.removeCallbacksAndMessages(null);if(connected)unbindService(connection);super.onDestroy();
     }
     final Runnable refresh=new Runnable(){public void run(){if(db!=null&&db.paired())sync(false);handler.postDelayed(this,20000);}};
-    protected void onResume(){super.onResume();visible=true;if(player!=null)player.room.visible(true);if(feed!=null)feed.maybeLoad();handler.post(monitor);handler.postDelayed(refresh,15000);handler.post(offer);if(tab==0)makeMixes();showLost();}
+    protected void onResume(){super.onResume();visible=true;if(player!=null)player.room.visible(true);if(feed!=null)feed.maybeLoad();handler.post(monitor);handler.postDelayed(refresh,15000);handler.post(offer);if(tab==0)makeMixes();showLost();Updates.back(this);if(player!=null)handler.postDelayed(()->{if(visible&&player!=null)Updates.look(this,false);},9000);}
     protected void onPause(){visible=false;if(player!=null)player.room.visible(false);handler.removeCallbacks(monitor);handler.removeCallbacks(refresh);super.onPause();}
     Song drawnSong;
     boolean drawnPlaying,drawnOnline;
@@ -163,18 +168,22 @@ public class Main extends UI {
                 library();
             }else if(tab==1){
                 add(header,circle("Refresh mix",R.drawable.ic_rotate_cw,false,this::radio),44,44);gap(header,10);
-                add(header,circle("Tune mix",R.drawable.ic_sliders_horizontal,wide,()->menu("Tune mix",i->{
-                    if(i==0)wide=!wide;
-                    else if(i==1){db.hidden.clear();db.save();}
-                    else if(i==2){DiscoveryTaste.reset(db);focusSong=null;}
-                    else{
-                        db.prefs.edit().putBoolean("continuousDiscovery",!continuous()).apply();
-                        render(false);
-                        return;
-                    }
-                    radio();
-                },wide?"All artists":"New artists only","Restore hidden songs","Reset discovery learning",
-                    continuous()?"Turn off continuous feed":"Turn on continuous feed")),44,44);
+                add(header,circle("Tune mix",R.drawable.ic_sliders_horizontal,wide,()->{
+                    List<String> names=new ArrayList<>(List.of(wide?"All artists":"New artists only","Reset discovery learning",
+                        continuous()?"Turn off continuous feed":"Turn on continuous feed"));
+                    if(!db.hidden.isEmpty())names.add("Restore hidden songs");
+                    menu("Tune mix",names,i->{
+                        if(i==0)wide=!wide;
+                        else if(i==1){DiscoveryTaste.reset(db);focusSong=null;}
+                        else if(i==3){db.hidden.clear();db.save();}
+                        else{
+                            db.prefs.edit().putBoolean("continuousDiscovery",!continuous()).apply();
+                            render(false);
+                            return;
+                        }
+                        radio();
+                    });
+                }),44,44);
                 gear(header);
                 discover();
                 scroll.removeView(body);
@@ -313,11 +322,19 @@ public class Main extends UI {
         shelf=add(body,new HorizontalScrollView(this),-1,-2,-20,0,-20,0);shelf.setHorizontalScrollBarEnabled(false);scrollRate(shelf);
         LinearLayout l=box(true);pad(l,20,0);shelf.addView(l);return l;
     }
+    private List<Song> soon=List.of();
+    private final Runnable askSoon=()->{if(player!=null&&visible)Engine.likely(player,soon);};
+    /** Songs of this page that are likely picked next. A page only passed by asks for none. */
+    void soon(List<Song> songs,int most){
+        soon=new ArrayList<>(songs.subList(0,Math.min(most,songs.size())));
+        handler.removeCallbacks(askSoon);handler.postDelayed(askSoon,600);
+    }
     void actions(LinearLayout parent,List<Song> group){
+        soon(group,2);
         LinearLayout line=add(parent,box(true),-1,48,0,6,0,12);
         for(int i=0;i<2;i++){
             boolean shuffle=i==1;
-            LinearLayout b=add(line,tap(box(true),()->{List<Song> a=new ArrayList<>(group);if(shuffle)Collections.shuffle(a);if(tab==1&&detail==null)playMix(a,0);else play(a,0);}),0,-1);
+            LinearLayout b=add(line,tap(box(true),()->{List<Song> a=new ArrayList<>(group);if(shuffle)Collections.shuffle(a);play(a,0,tab==1&&detail==null?mixGoesOn():null,false);}),0,-1);
             b.setTag("optical");b.setGravity(Gravity.CENTER);b.setBackground(shuffle?shape(SOFT,dp(30),0):gradient(0xffff547e,0xfff51c46,30));
             add(b,icon(shuffle?R.drawable.ic_shuffle:R.drawable.ic_play_fill,WHITE,0),18,18);gap(b,7);
             add(b,label(shuffle?"Shuffle":"Play",17,WHITE),-2,-1);if(!shuffle)gap(line,12);
@@ -347,11 +364,10 @@ public class Main extends UI {
                 if(detail!=null&&detail.picks.contains(s.key))add(row,icon(R.drawable.ic_sparkles_fill,PINK,3),20,20);
                 if(tab==3&&db.online&&(s.online()||!db.live(s).remote.isEmpty()))
                     add(row,tintButton(button("Add to home queue",R.drawable.ic_add_circle,PINK,11,()->speakers.enqueue(s)),3),44,44);
-                add(row,heart(s),42,44);
+                add(row,heart(s),tab==1?39:42,44);
+                if(tab==1&&detail==null)add(row,thumb(s,0xb0ffffff),35,44);
                 if(tab==0&&detail==null||tab==1){
-                    ImageView opt=button("Song options",R.drawable.ic_ellipsis,tab==1?PINK:WHITE,tab==1?16:9,()->songMenu(s));
-                    if(tab==1)tintButton(opt,0);
-                    add(row,opt,tab==1?55:38,tab==1?55:42);
+                    add(row,button("Song options",R.drawable.ic_ellipsis,tab==1?PINK:WHITE,9,()->songMenu(s)),38,42);
                 }
             }
             if(tab==3&&s.podcast&&!s.reason.isEmpty())add(parent,text(s.reason,12,GREY,400),-1,20,68,-7,0,5);
@@ -385,6 +401,7 @@ public class Main extends UI {
         ImageView view=button(liked?"Remove favourite":"Favourite",liked?R.drawable.ic_heart_fill:R.drawable.ic_heart,liked?PINK:WHITE,11,()->{
             boolean adding=player.hearts.toggle(s);
             if(adding)DiscoveryTaste.learn(db,s,DiscoveryTaste.Signal.LIKE);
+            if(adding&&db.dislikes.contains(s.key))db.dislikes(db.dislikes.without(s.key));
             alerts.show(adding?"Added to Favourites":"Removed from Favourites",s.title,s,R.drawable.ic_heart_fill,"Undo",()->{
                 if(player.hearts.contains(s)==adding){player.hearts.toggle(s);updateHearts();}
             });
@@ -394,19 +411,70 @@ public class Main extends UI {
         });
         visibleHearts.put(view,s);return view;
     }
-    void play(List<Song> songs,int i){play(songs,i,null);}
+
+    // ---- Dislikes
+    ImageView thumb(Song s,int tint){
+        boolean on=db.dislikes.contains(s.key);
+        ImageView view=button(on?"Allow again":"Dislike",on?R.drawable.ic_thumbs_down_fill:R.drawable.ic_thumbs_down,on?WHITE:tint,9,()->{if(db.dislikes.contains(s.key))allow(s);else dislike(s);});
+        if(s.podcast)view.setVisibility(View.INVISIBLE);
+        return view;
+    }
+    void dislike(Song s){
+        if(s.podcast)return;
+        Dislikes before=db.dislikes;boolean liked=player.hearts.contains(s);
+        if(liked){player.hearts.toggle(s);updateHearts();}
+        db.weigh();db.dislikes(db.dislikes.with(s));
+        DiscoveryTaste.learn(db,s,DiscoveryTaste.Signal.HIDE);
+        boolean gone=db.dislikes.gone(s.artist);
+        outOfSight(s);
+        alerts.show(gone?"No more "+s.artist:"It won’t come up again",gone?"You disliked several of these":"Songs like it come up less",s,0,"Undo",()->{
+            db.dislikes(before);if(liked&&!player.hearts.contains(s)){player.hearts.toggle(s);updateHearts();}
+            redrawSongs();
+        });
+        // Its kind: what YouTube would play after it
+        Store.io.execute(()->{
+            try{
+                Song from=s;
+                if(!from.online()){List<Song> found=Catalog.request(StandIn.query(s),null);if(found.isEmpty())return;from=found.get(0);}
+                List<Song> kin=Catalog.request("",from);
+                runOnUiThread(()->{if(db.dislikes.contains(s.key))db.dislikes(db.dislikes.learned(s.key,kin));});
+            }catch(Exception away){android.util.Log.w("Dislikes","No similar songs right now");}
+        });
+    }
+    void turnOff(Song s){
+        Dislikes before=db.dislikes;db.dislikes(before.off(s.artist));
+        outOfSight(null);
+        alerts.show("No more "+s.artist,"Allow it again in Settings",s,0,"Undo",()->{db.dislikes(before);redrawSongs();});
+    }
+    void allow(Song s){db.dislikes(db.dislikes.without(s.key));redrawSongs();}
+    /** What is unwelcome now leaves the playlists made for this person and the queue here. */
+    private void outOfSight(Song disliked){
+        for(Store.Made m:db.made)m.songs.removeIf(db::unwelcome);
+        db.saveMade();
+        // In a list the person chose, only the disliked songs themselves
+        boolean fromApp=player.source!=null;
+        player.leaveOut(item->fromApp?db.unwelcome(item):db.dislikes.contains(item.key));
+        redrawSongs();
+    }
+    private void redrawSongs(){
+        if(settingsPanel!=null)settingsPanel.fill();
+        if(expanded){dirtyUI=true;if(panel!=null)panel.refresh();}else render(false);
+    }
+    void play(List<Song> songs,int i){play(songs,i,null,true);}
+    void playMix(List<Song> songs,int i){play(songs,i,mixGoesOn(),true);}
     /** From Discover: when its songs run out, the mix grows and the music goes on. */
-    void playMix(List<Song> songs,int i){play(songs,i,done->{
+    private Playback.Source mixGoesOn(){return done->{
         if(!continuous()||suggestions.isEmpty()){done.accept(List.of());return;}
         waiters.add(done);if(!loading)fetchRadio(true);
-    });}
+    };}
     final List<java.util.function.Consumer<List<Song>>> waiters=new ArrayList<>();
     void answer(List<Song> songs){
         List<java.util.function.Consumer<List<Song>>> all=new ArrayList<>(waiters);waiters.clear();
         for(java.util.function.Consumer<List<Song>> done:all)done.accept(songs);
     }
-    void play(List<Song> songs,int i,Playback.Source source){
-        player.source=source;player.play(songs,i);openPlayer();
+    /** `picked`: this very song was tapped, and not the button for the whole list */
+    void play(List<Song> songs,int i,Playback.Source source,boolean picked){
+        player.source=source;if(picked)player.play(songs,i);else player.playAll(songs);openPlayer();
         if(tab==1&&i>=0&&i<songs.size()){
             Song choice=songs.get(i);
             handler.postDelayed(()->{
@@ -487,7 +555,7 @@ public class Main extends UI {
             try{
                 List<Catalog.Show> some=talk?Catalog.shows(input):new ArrayList<>();
                 List<Song> items=talk?Catalog.episodes(input):Catalog.request(input,null);
-                runOnUiThread(()->{if(ticket==requestID&&tab==3){found=items;shows=some;error=items.isEmpty()&&some.isEmpty()?talk?"No podcasts found":"No songs found":"";resultsView();}});
+                runOnUiThread(()->{if(ticket==requestID&&tab==3){found=items;shows=some;if(picking==null)soon(items,3);error=items.isEmpty()&&some.isEmpty()?talk?"No podcasts found":"No songs found":"";resultsView();}});
             }catch(Exception ex){runOnUiThread(()->{if(ticket==requestID&&tab==3){error="Search unavailable. Check your connection.";resultsView();}});}
         });},wait);
     }
@@ -564,7 +632,7 @@ public class Main extends UI {
         if(focusSong!=null)add(body,tap(text("✕   More like "+focusSong.title,15,PINK,600),()->{focusSong=null;radio();}),-1,36);
         LinearLayout h=add(body,box(true),-1,46);add(h,text(wide?"New artists":"Your discovery mix",22,WHITE,700),0,-1);
         List<Song> visible=new ArrayList<>();
-        for(Song s:suggestions)if(!db.hidden.contains(s.key)&&visible.size()<15)visible.add(s);
+        for(Song s:suggestions)if(!db.unwelcome(s)&&visible.size()<15)visible.add(s);
         if(loading&&visible.isEmpty())empty(body,"Finding songs…","",null);
         else if(visible.isEmpty())empty(body,error.isEmpty()?"Heart a search result or add a song to a playlist to shape your mix.":error,"Find music",()->showTab(3));
         else{
@@ -573,7 +641,7 @@ public class Main extends UI {
                 "Choose More like this in ••• to tune your next picks.";
             TextView desc=add(body,text(hint,15,GREY,400),-1,-2,0,1,0,10);
             desc.setSingleLine(false);
-            actions(body,suggestions.stream().filter(s->!db.hidden.contains(s.key)).collect(java.util.stream.Collectors.toList()));
+            actions(body,suggestions.stream().filter(s->!db.unwelcome(s)).collect(java.util.stream.Collectors.toList()));
         }
     }
     void chip(LinearLayout l,String n,String id){
@@ -592,10 +660,10 @@ public class Main extends UI {
         if(!loading&&tab==1&&!expanded&&!suggestions.isEmpty())fetchRadio(true);
     }
     void fetchRadio(boolean append){
-        pageError="";
+        pageError="";db.weigh();
         if(!append){reserve.clear();usedSeeds.clear();}
         if(append&&!reserve.isEmpty()){
-            reserve.removeIf(s->db.hidden.contains(s.key)||db.hearts.contains(s)||db.recent.contains(s));
+            reserve.removeIf(s->db.unwelcome(s)||db.hearts.contains(s)||db.recent.contains(s));
             if(!reserve.isEmpty()){
                 appendRadio(new ArrayList<>(reserve),Collections.emptyList(),true);
                 return;
@@ -630,7 +698,7 @@ public class Main extends UI {
         if(append) {
             List<Song> links=new ArrayList<>();
             for(Song s:history.subList(Math.max(0,history.size()-60),history.size())){
-                if(usedSeeds.contains(s.key)||db.hidden.contains(s.key))continue;
+                if(usedSeeds.contains(s.key)||db.unwelcome(s))continue;
                 scores.put(s.key,taste.seedScore(s)+Math.random()*.6);
                 links.add(s);
             }
@@ -678,7 +746,7 @@ public class Main extends UI {
         reserve.clear();
         List<Song> batch=new ArrayList<>();
         for(Song s:result){
-            if(db.hidden.contains(s.key)||db.hearts.contains(s))continue;
+            if(db.unwelcome(s)||db.hearts.contains(s))continue;
             if(batch.size()<15)batch.add(s);else reserve.add(s);
         }
         if(batch.isEmpty())pageError="No fresh matches right now. Try another mix.";
@@ -828,11 +896,17 @@ public class Main extends UI {
         if(player.song!=null&&!player.remote){a.add("Play next");a.add("Add to end");}
         if(db.online&&(s.online()||!db.live(s).remote.isEmpty())){a.add("Add to home queue");a.add("Play next at home");}
         if(!s.online()&&!db.file(s).exists())a.add("Save on this phone");
-        if(tab==1&&!expanded){a.add("More like this");a.add("Not for me");}
+        if(tab==1&&!expanded)a.add("More like this");
+        String never="Never suggest "+s.artist;
+        if(!s.podcast){
+            a.add(db.dislikes.contains(s.key)?"Allow this song again":"Dislike");
+            if(!Dislikes.who(s.artist).isEmpty()&&!db.dislikes.artists.containsKey(Dislikes.who(s.artist)))a.add(never);
+        }
         if(detail!=null&&!(detail instanceof Store.Made)&&detail.songs.contains(s)&&!expanded){a.add("Move up");a.add("Move down");a.add("Remove from playlist");}
         if(expanded){a.add("Find a line");a.add("Import timed lyrics");a.add("Sleep timer");a.add("Stop playback");}
         menu(s.title,a,i->{
             String item=a.get(i);
+            if(item.equals(never)){turnOff(s);return;}
             switch(item){
                 case "Add to Playlist":addTo(s);break;
                 case "Play next":player.queue.add(player.index+1,s);toast("Playing next");break;
@@ -841,7 +915,8 @@ public class Main extends UI {
                 case "Play next at home":speakers.add(List.of(s),true);break;
                 case "Save on this phone":download(s);break;
                 case "More like this":DiscoveryTaste.learn(db,s,DiscoveryTaste.Signal.MORE);focusSong=s;radio();break;
-                case "Not for me":DiscoveryTaste.learn(db,s,DiscoveryTaste.Signal.HIDE);db.hidden.add(s.key);db.save();for(Store.Made made:db.made)made.songs.remove(s);db.saveMade();render(false);break;
+                case "Dislike":dislike(s);break;
+                case "Allow this song again":allow(s);break;
                 case "Find a line":panel.findLine();break;
                 case "Import timed lyrics":choose(12);break;
                 case "Sleep timer":panel.sleep();break;
@@ -952,7 +1027,7 @@ public class Main extends UI {
             if(i==3){startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));return;}
             player.room.select(i);
             render(false);
-        },"Automatic · follow server at home","This phone · private","Follow "+db.prefs.getString("homeName","Home server"),"Bluetooth devices","Shared queue and volume","Play on a TV…");
+        },"Automatic · "+player.homeName()+" when in reach","This phone",player.homeName(),"Bluetooth devices","Shared queue and volume","Play on a TV…");
     }
     void settings(){
         if(settingsPanel==null){

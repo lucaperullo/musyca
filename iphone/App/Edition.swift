@@ -13,4 +13,13 @@ enum Edition {
     ("Source code", "https://github.com/lucaperullo/musyca"), ("YMusic V4", "https://github.com/ymusic-io/YMusicV4"), ("LRCLIB", "https://lrclib.net"),
   ]
   static let lyrics = "Sends the song’s title and artist to LRCLIB, and nothing else"
+  #if targetEnvironment(macCatalyst)
+  private static let file = "Musyca-mac.dmg"
+  #else
+  private static let file = "Musyca-iphone.ipa"
+  #endif
+  static let updates: (address: URL, file: String, source: URL)? = (
+    URL(string: "https://api.github.com/repos/lucaperullo/musyca/releases/latest")!, file,
+    URL(string: "https://lucaperullo.github.io/musyca/altstore.json")!
+  )
 }

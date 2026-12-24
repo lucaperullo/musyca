@@ -41,16 +41,13 @@ struct DiscoverPage: View {
         }
       ) {
         FavouriteButton(pick.track, library: library)
+        DislikeButton(library: library, song: pick.track, compact: true).foregroundStyle(.secondary)
         Menu {
           QueueActions(track: pick.track, library: library)
           Button("More like this", systemImage: "waveform") {
             DiscoveryTaste.learn(pick.track,.more)
             feed.focus = pick.track.video
             feed.refresh()
-          }
-          Button("Not for me", systemImage: "hand.thumbsdown") {
-            DiscoveryTaste.learn(pick.track,.hide)
-            exclusions = hidden.union([pick.id]).joined(separator: ",")
           }
         } label: {
           Image(systemName: "ellipsis").frame(width: 36, height: 44).contentShape(.rect)

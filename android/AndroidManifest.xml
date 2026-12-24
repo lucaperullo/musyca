@@ -1,14 +1,16 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.lucaperullo.musyca" android:versionCode="4" android:versionName="1.2.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.lucaperullo.musyca" android:versionCode="5" android:versionName="1.3.0">
  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
  <uses-permission android:name="android.permission.WAKE_LOCK"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+ <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
  <application android:label="Musyca" android:theme="@style/YMusic" android:icon="@drawable/appicon" android:allowBackup="false" android:usesCleartextTraffic="false" android:hardwareAccelerated="true" android:extractNativeLibs="false">
   <activity android:name=".Main" android:exported="true" android:screenOrientation="portrait" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>
   <service android:name=".Playback" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
+  <provider android:name=".Updates$Shelf" android:authorities="io.github.lucaperullo.musyca.update" android:exported="false" android:grantUriPermissions="true"/>
  </application>
 </manifest>

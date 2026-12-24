@@ -71,6 +71,8 @@ final class Speakers {
     }
     Song current(){return index>=0&&index<queue.size()?queue.get(index):null;}
     boolean playing(){return status!=null&&status.optBoolean("playing");}
+    /** What plays on this phone and could go on there */
+    Song mine(){Song s=player.song;return s!=null&&!player.remote&&!playing()&&player.room.homeCanPlay(db.live(s))?s:null;}
     void attach(LinearLayout parent){
         LinearLayout row=a.add(parent,a.tap(a.box(true),this::open),-1,59,0,6,0,1);
         row.setBackground(UI.shape(0x12ffffff,a.dp(19),0));Design.continuous(row,a.dp(19),false);
@@ -78,7 +80,7 @@ final class Speakers {
         LinearLayout stack=a.add(row,a.box(false),0,-2);
         title=a.add(stack,a.text("",15,UI.WHITE,600),-1,21);
         sub=a.add(stack,a.text("",12,UI.GREY,450),-1,18);
-        toggle=a.add(row,a.tintButton(a.button("Pause or resume speakers",R.drawable.ic_play_fill,UI.PINK,11,this::pause),7),39,42,4,0,8,0);
+        toggle=a.add(row,a.tintButton(a.button("Pause or resume speakers",R.drawable.ic_play_fill,UI.PINK,11,this::press),7),39,42,4,0,8,0);
         a.add(row,a.tintButton(a.button("Speaker queue and volume",R.drawable.ic_sliders_horizontal,UI.PINK,12,this::open),7),42,42,0,0,15,0);
         update(false);
     }
@@ -105,7 +107,7 @@ final class Speakers {
         int count=saved.size();
         if(status!=null&&a.alerts.enabled("sharedNotices")&&state.optJSONArray("tracks")!=null){
             List<Song> fresh=resolve(db,state);
-            if(fresh.size()>queue.size()&&fresh.subList(0,queue.size()).equals(queue)){
+            if(!queue.isEmpty()&&fresh.size()>queue.size()&&fresh.subList(0,queue.size()).equals(queue)){
                 Song added=fresh.get(fresh.size()-1);
                 a.alerts.show("Added to shared queue",added.title,added,R.drawable.ic_list_music,null,null);
             }
@@ -146,6 +148,8 @@ final class Speakers {
         return songs;
     }
     void pause(){if(current()==null)pick();else send(Store.obj("action",playing()?"stop":"start"));}
+    /** The card's button: on with what plays here, or what the home has */
+    void press(){if(mine()!=null)player.room.select(0);else pause();}
     void enqueue(Song song){add(List.of(song),false);}
     void add(List<Song> input,boolean next){
         List<Song> songs=new ArrayList<>();
@@ -156,23 +160,14 @@ final class Speakers {
         }
         send(Store.obj("action",next?"insert":"add","tracks",Song.array(songs)));
     }
-    void pick(){
-        List<String> names=new ArrayList<>();List<Song> files=new ArrayList<>();
-        for(Song s:db.files)if(!s.remote.isEmpty()){files.add(s);names.add(s.title+" · "+s.artist);}
-        names.add(0,"Search YouTube Music");
-        a.menu("Add to home queue",names,i->{
-            if(i>0){enqueue(files.get(i-1));return;}
-            if(sheet!=null)sheet.dismiss();
-            if(a.expanded)a.closePlayer();
-            a.showTab(3);
-        });
-    }
+    void pick(){new AddSongs(a,true,null);}
     void update(boolean rebuild){
         Song s=current();
         if(title!=null){
-            title.setText(s==null?a.db.prefs.getString("homeName","Home speakers"):s.title);
-            sub.setText(s==null?"Shared queue  ·  Add songs":a.db.prefs.getString("homeName","Home server")+"  ·  "+(status.optBoolean("loading")?"Loading":playing()?"Playing":"Paused")+"  ·  "+queue.size()+" in queue");
-            toggle.setImageResource(s==null?R.drawable.ic_plus:playing()?R.drawable.ic_pause_fill:R.drawable.ic_play_fill);
+            Song mine=mine();
+            title.setText(s==null||mine!=null?a.db.prefs.getString("homeName","Home speakers"):s.title);
+            sub.setText(mine!=null?"Go on with “"+mine.title+"” there":s==null?"Shared queue  ·  Add songs":a.db.prefs.getString("homeName","Home server")+"  ·  "+(status.optBoolean("loading")?"Loading":playing()?"Playing":"Paused")+"  ·  "+queue.size()+" in queue");
+            toggle.setImageResource(mine!=null?R.drawable.ic_play_fill:s==null?R.drawable.ic_plus:playing()?R.drawable.ic_pause_fill:R.drawable.ic_play_fill);
         }
         if(sheet==null||status==null)return;
         if(!editing){
@@ -220,7 +215,7 @@ final class Speakers {
         LinearLayout page=a.box(false);a.pad(page,17,14);sc.addView(page);
         if(player.route==1){
             TextView join=a.add(page,a.tap(a.label("Follow server in Now Playing",16,UI.PINK),()->{
-                sheet.dismiss();player.room.select(0);a.render(false);
+                sheet.dismiss();player.room.followHome(0);a.render(false);
             }),-1,46);
             join.setBackground(UI.shape(0xff2b2b2e,a.dp(23),0));
         }

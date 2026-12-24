@@ -31,7 +31,8 @@ final class Mixes {
     static final long DAY=86400;
     static final String[] PARTS={"mornings","afternoons","evenings","nights"},MOODS={"Morning mix","Afternoon mix","Evening mix","Night mix"};
 
-    static String clean(String s){return Normalizer.normalize(s.toLowerCase(Locale.ROOT),Normalizer.Form.NFD).replaceAll("[^\\p{L}\\p{N}]","");}
+    private static final java.util.regex.Pattern OTHER=java.util.regex.Pattern.compile("[^\\p{L}\\p{N}]");
+    static String clean(String s){return OTHER.matcher(Normalizer.normalize(s.toLowerCase(Locale.ROOT),Normalizer.Form.NFD)).replaceAll("");}
     static String signature(Tune s){return clean(s.title())+"|"+clean(s.artist());}
     private static boolean named(String artist){return !artist.isEmpty()&&!artist.equals("unknownartist");}
     /** Heard enough to count: half a minute, or half of it */
@@ -138,6 +139,12 @@ final class Mixes {
             List<String> out=new ArrayList<>();for(String a:sum.keySet())if(sum.get(a)>=3)out.add(a);
             out.sort(Comparator.comparingDouble((String a)->sum.get(a)).reversed());
             return first(out,3);
+        }
+        /** How much each artist is liked, 12 at most */
+        Map<String,Double> love(){
+            Map<String,Double> sum=new HashMap<>();
+            for(T s:songs.values()){String a=clean(s.artist());double liked=affinity(s.key());if(named(a)&&liked>0)sum.merge(a,Math.min(4,liked),(x,y)->Math.min(12,x+y));}
+            return sum;
         }
         List<T> onRepeat(){
             Map<String,Integer> count=new HashMap<>();
