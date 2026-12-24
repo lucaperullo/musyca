@@ -75,13 +75,68 @@ const memory = {
   ] },
   lyrics: { ...Object.fromEntries(tracks.map((track) => [track.key, { plain: "Instrumental" }])), ...words },
 };
+/** A home like the ones people can run: its own queue, on its own speakers. */
+export const house = { near: false, joined: false, speakers: new Audio() };
+house.speakers.muted = true;
+type Order = { sequence?: number; index?: number; to?: number; offset?: number; gain?: number; tracks?: Track[] };
+type Wishes = { changes: { song: Track; liked: boolean }[]; imports: Track[] };
+const shared = tracks.map((track): Track => ({ ...track, remote: track.key })), own = (song: Track) => tracks.find((it) => it.key === song.key) ?? song;
+const room = { playing: false, currentIndex: 0, gain: 0.6, sequence: 1, tracks: [] as Track[] };
+let waiting: (() => void)[] = [], lists: Playlist[] = [], hearts: Track[] = [];
+const state = (): Omit<Room, "at"> => ({ ...room, tracks: [...room.tracks], position: house.speakers.currentTime, queue: room.tracks.map((it) => it.key), revision: String(room.sequence) });
+function changed() { room.sequence++; for (const go of waiting.splice(0)) go(); return state(); }
+function put(index: number, at = 0) {
+  const song = room.tracks[index];
+  room.currentIndex = Math.max(0, Math.min(index, room.tracks.length - 1));
+  if (!song) { room.playing = false; return house.speakers.pause(); }
+  house.speakers.src = `songs/${song.video?.art ?? song.key}.mp3`;
+  house.speakers.currentTime = at;
+  if (room.playing) void house.speakers.play().catch(() => {});
+}
+house.speakers.addEventListener("ended", () => { put(room.currentIndex + 1); changed(); });
+async function control(action: string, { sequence, index = 0, to = 0, offset = 0, gain = room.gain, tracks: sent = [] }: Order = {}) {
+  if (!house.joined) throw new Error("No home server.");
+  const songs = sent.map((it) => shared.find((mine) => mine.remote === it.remote) ?? it), { currentIndex: at } = room;
+  if (action === "status") return state();
+  if (action === "follow") {
+    if (sequence === room.sequence) await new Promise<void>((done) => { waiting.push(done); setTimeout(done, 15_000); });
+    if (!house.joined) throw new Error("No home server.");
+    return state();
+  }
+  if (action === "start") { room.playing = true; void house.speakers.play().catch(() => {}); }
+  else if (action === "stop") { room.playing = false; house.speakers.pause(); }
+  else if (action === "setGain") room.gain = gain;
+  else if (action === "skip") put(index, offset);
+  else if (action === "select") { room.playing = true; put(index); }
+  else if (action === "set") { room.tracks = songs; room.playing = true; put(0); }
+  else if (action === "add") room.tracks.push(...songs);
+  else if (action === "insert") room.tracks.splice(at + 1, 0, ...songs);
+  else if (action === "trim") room.tracks.splice(at + 1);
+  else if (action === "shuffle") room.tracks.push(...shuffled(room.tracks.splice(at + 1)));
+  else if (action === "remove") { room.tracks.splice(index, 1); if (index < at) room.currentIndex--; else if (index === at) put(at); }
+  else if (action === "move") { const now = room.tracks[at]; room.tracks.splice(to, 0, ...room.tracks.splice(index, 1)); room.currentIndex = room.tracks.indexOf(now); }
+  return changed();
+}
 const only = (what: string) => async () => { throw new Error(`${what} in the app itself. This page only has its own eight songs.`); };
 
 export const bridge: Bridge = {
-  start: async () => ({ memory, home: null, platform: /win/i.test(navigator.platform) ? "win32" : "linux", test: null }),
-  remember: async () => {}, forgetSong: async () => {}, share: async () => {}, forgetHome: async () => {}, lyricsFile: async () => null,
-  neighbours: async (id) => shuffled(catalogue.filter((it) => it.id !== id)), lyrics: async () => null, homeSongs: async () => [], homeSave: async () => {}, homePlaylists: async () => [],
-  import: only("Adding your own files works"), pair: only("Pairing works"), frame: async () => {}, homeLook: async () => ({ homes: [], mine: false }), homeJoin: only("Joining a home works"),
+  start: async () => ({ memory, home: house.joined ? { name: "Living Room", host: "living-room.local", localOnly: false } : null, platform: /win/i.test(navigator.platform) ? "win32" : "linux", test: null }),
+  remember: async () => {}, forgetSong: async () => {}, share: async () => {}, forgetHome: async () => { house.joined = room.playing = false; house.speakers.pause(); changed(); }, lyricsFile: async () => null,
+  neighbours: async (id) => shuffled(catalogue.filter((it) => it.id !== id)), lyrics: async () => null, homeSongs: async () => shared, homeSave: async () => {},
+  homePlaylists: async (_, wish) => {
+    const { changes, deleted } = wish as { changes: Playlist[]; deleted: string[] }, fresh = changes.map((it) => ({ ...it, tracks: it.tracks.map(own) }));
+    return lists = [...lists.filter((it) => !deleted.includes(it.id) && !fresh.some((one) => one.id === it.id)), ...fresh];
+  },
+  import: only("Adding your own files works"), pair: only("Pairing works"), frame: async () => {}, 
+  homeLook: async () => ({ homes: house.near && !house.joined ? [{ id: "living-room", name: "Living Room", open: true }] : [], mine: house.joined }),
+  homeJoin: async () => {
+    await new Promise((done) => setTimeout(done, 420));
+    Object.assign(room, { playing: true, tracks: [online(catalogue[0]), shared[4], online(catalogue[16]), shared[6], online(catalogue[9])] });
+    house.joined = true;
+    lists = [];
+    put(0, 21);
+    return changed() as Room;
+  },
   podcasts: async () => ({ shows: [], episodes: [] }), show: async () => ({ name: "", by: "", episodes: [], more: null }),
   tvFind: async () => [], tvLink: only("Playing on a TV works"), tvConnect: async () => {}, tvDo: async () => {}, onTV: () => {},
   search: async (text) => {
@@ -89,7 +144,13 @@ export const bridge: Bridge = {
     const own = tracks.map((it, i): Video => ({ ...catalogue.find((song) => song.art === tracks[i].key)!, id: it.key, title: it.title, artist: it.artist, art: it.key }));
     return [...catalogue, ...own].filter((it) => matches(it as unknown as Track, text));
   },
-  control: async () => { throw new Error("No home server."); }, homeCues: async () => ({ words: [], kind: "" }), homeHearts: async () => ({ heartVersion: 0, hearts: [] }),
+  control: control as Bridge["control"], homeCues: async () => ({ words: [], kind: "instrumental" }),
+  homeHearts: async (wish) => {
+    const { imports, changes } = wish as Wishes;
+    if (imports.length) hearts = imports.map(own);
+    for (const { song, liked } of changes) hearts = [...(liked ? [own(song)] : []), ...hearts.filter((it) => it.key !== song.key)];
+    return { heartVersion: room.sequence, hearts, heartAliases: {} };
+  },
   core, playing: () => {}, onCore: (listener) => { hear = listener; }, onCommand: () => {}, onImporting: () => {},
-} satisfies Bridge & { control: () => Promise<Room> };
+} satisfies Bridge;
 export const files = { song: (track: Track) => `songs/${track.key}.mp3`, cover: (track: Track) => `../shots/cover-${covers[track.key]}.webp`, art: (video: Video) => `../shots/cover-${covers[video.art!]}.webp` };

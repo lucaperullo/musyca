@@ -40,9 +40,9 @@
   <!-- One shot: the logo in glass, through its last arch into the app, and then the app at work -->
   <section class="show" aria-labelledby="title">
     <div class="stage">
-      <div class="glow" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="glow" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
       <div class="screen">
-        <img src="shots/library.webp" width="2360" height="1560" alt="Musyca on a computer: playlists and songs on the left, the songs up next on the right, and the player underneath" decoding="async">
+        <picture><source media="(max-width: 60rem) and (min-height: 30.01rem), (max-aspect-ratio: 1/1)" srcset="shots/library-phone.webp" width="744" height="1320"><img src="shots/library.webp" width="2360" height="1560" alt="Musyca on a computer: playlists on the left, the library in the middle, the songs up next on the right, and the player underneath" decoding="async"></picture>
         <iframe data-src="demo/demo.html" title="Musyca, the whole app, with songs made for this page" allow="autoplay" tabindex="-1"></iframe>
         <button class="use" type="button"><span>Try it yourself</span></button>
       </div>
@@ -74,7 +74,15 @@
           </li>
           <li data-step="discover">
             <h3><button type="button">New songs that fit</button></h3>
-            <div><div><p>Discover asks YouTube Music for songs like the ones you love, learns from the ones you skip, and goes on for as long as you listen. Musyca also makes playlists from what you play, and helps you with your own.</p></div></div>
+            <div><div><p>Discover asks YouTube Music for songs like the ones you love, learns from the ones you skip, and goes on for as long as you listen.</p></div></div>
+          </li>
+          <li data-step="mixes">
+            <h3><button type="button">Playlists made for you</button></h3>
+            <div><div><p>Every day Musyca makes a few from what you play. Start one of your own, and the songs that fit are already there. Add one, or ten at once.</p></div></div>
+          </li>
+          <li data-step="home">
+            <h3><button type="button">One queue for the whole house</button></h3>
+            <div><div><p>Run Musyca Home on a computer that stays on. Everyone in your Wi-Fi joins with a tap, or with a code if you set one, and adds songs to the same speakers. Going out? “Play here” takes the song along. <a href="https://github.com/lucaperullo/musyca/tree/main/home">Set up a home</a></p></div></div>
           </li>
           <li data-step="sleep">
             <h3><button type="button">A timer for the night</button></h3>
@@ -136,7 +144,7 @@
   <section class="download" id="download" aria-labelledby="download-title">
     <div class="head">
       <h2 id="download-title">Get Musyca</h2>
-      <p>Free for good. No account, no ads.</p>
+      <p>Free for good. No account, no ads. <a href="https://github.com/lucaperullo/musyca/releases/latest">What’s new</a></p>
       <p class="actions" data-own hidden><a class="button" href="#download"></a><span></span></p>
     </div>
     <ul class="systems-list">

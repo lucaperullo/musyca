@@ -1,6 +1,6 @@
 import { app } from "../app";
 import { online } from "../model";
-import { bridge, catalogue, engine, tracks } from "./bridge";
+import { bridge, catalogue, engine, house, tracks } from "./bridge";
 
 /** The website shows what the app does by letting the app do it. Each step is a few of its own calls,
  * and the next step stops the one before. */
@@ -15,6 +15,8 @@ HTMLElement.prototype.focus = function (options) { if (!driven) focus.call(this,
 const element = <T extends HTMLElement>(what: string) => document.querySelector<T>(what);
 const sound = (app as unknown as { audio: HTMLAudioElement }).audio;
 sound.muted = true;
+/** The home plays in another room. It is only heard while the page listens to it. */
+app.subscribe(() => { house.speakers.muted = sound.muted || !app.shared; });
 
 function type(text: string) {
   const input = element<HTMLInputElement>(".search input");
@@ -81,6 +83,34 @@ const steps: Record<string, (current: () => boolean) => Promise<void>> = {
   async discover() {
     app.go("discover");
   },
+  async mixes(current) {
+    app.go("library");
+    await wait(900);
+    if (!current()) return;
+    app.go("library", { kind: "mix", id: "artist:nightferry" });
+    await wait(1900);
+    if (!current()) return;
+    app.open({ kind: "new", songs: [] });
+    // Two that fit by hand, and then the rest at once
+    for (const pick of [0, 1]) {
+      await wait(1300 - pick * 300);
+      if (!current()) return;
+      element(".ideas .pick-row:not(:disabled)")?.click();
+    }
+    await wait(1500);
+    if (current()) element(".ideas .heading button")?.click();
+  },
+  async home(current) {
+    if (app.playing) app.toggle();
+    app.go("library");
+    house.near = true;
+    await (app as unknown as { lookForHomes(): Promise<void> }).lookForHomes();
+    await wait(1700);
+    if (!current() || !app.homes.length) return;
+    await app.join(app.homes[0]);
+    await wait(3400);
+    if (current()) app.select("here");
+  },
   async sleep(current) {
     await play(5, 6);
     app.go(app.tab);
@@ -114,7 +144,10 @@ const api = {
     const mine = ++turn;
     driven = true;
     if (name !== "sleep") app.setSleep("off");
-    try { await steps[name]?.(() => mine === turn); } finally {
+    try {
+      if (app.home) { await app.unpair(); app.dismiss(); }
+      await steps[name]?.(() => mine === turn);
+    } finally {
       await wait(600);
       if (mine === turn) driven = false;
     }
@@ -126,6 +159,7 @@ const api = {
   /** Browsers only allow sound after a click. Until then the app plays without it. */
   sound(on: boolean) {
     sound.muted = engine.muted = !on;
+    house.speakers.muted = !on || !app.shared;
     if (on && !app.playing) app.toggle(); else bridge.playing(app.playing);
   },
   get heard() { return !sound.muted; },

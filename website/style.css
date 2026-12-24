@@ -70,7 +70,7 @@ ol, ul { list-style: none; padding: 0; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; }
 
 /* ---- One shot */
-.show { position: relative; height: calc(var(--screen) * 8.2); }
+.show { position: relative; height: calc(var(--screen) * 9.76); }
 .stage { position: sticky; top: 0; height: var(--screen); min-height: 34rem; overflow: hidden; background: var(--ground); }
 .pane { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .pane.flat, html:not(.live) .pane { background: url(shots/glass.webp) 50% 30% / cover; }
@@ -88,13 +88,14 @@ ol, ul { list-style: none; padding: 0; }
 .glow i { position: absolute; inset: -10%; opacity: 0; transition: opacity 1.6s ease; background: radial-gradient(46% 58% at var(--x, 66%) 52%, var(--c), transparent 100%); }
 .glow .now { opacity: 1; }
 .glow i:nth-child(1) { --c: #5a1440; --x: 50%; } .glow i:nth-child(2) { --c: #17505a; } .glow i:nth-child(3) { --c: #5c1a34; } .glow i:nth-child(4) { --c: #7d1f35; }
-.glow i:nth-child(5) { --c: #2f5230; } .glow i:nth-child(6) { --c: #3d2170; } .glow i:nth-child(7) { --c: #6b4220; }
+.glow i:nth-child(5) { --c: #2f5230; } .glow i:nth-child(6) { --c: #1f3f6e; } .glow i:nth-child(7) { --c: #14524c; } .glow i:nth-child(8) { --c: #3d2170; } .glow i:nth-child(9) { --c: #6b4220; }
 
 .screen { position: absolute; left: 50%; top: calc(50% + .1rem); width: var(--w); height: var(--h); margin: calc(var(--h) / -2) 0 0 calc(var(--w) / -2); --w: min(92vw, 80rem, calc((var(--screen) - 9.5rem) * 1.513)); --h: calc(var(--w) / 1.513); border-radius: 14px; overflow: hidden; background: #230a1c; box-shadow: 0 0 0 1px #ffffff1f, 0 2.5rem 6rem #0009; will-change: transform; }
 .screen > * { position: absolute; inset: 0; width: 100%; height: 100%; }
 .screen iframe { opacity: 0; transition: opacity .7s; }
 .screen.ready iframe { opacity: 1; }
-.screen.ready > img { opacity: 0; transition: opacity 0s .7s; }
+.screen.ready > picture { opacity: 0; transition: opacity 0s .7s; }
+.screen img { width: 100%; height: 100%; }
 .use { display: grid; place-items: center; }
 .use span { padding: .8rem 1.4rem; border-radius: 99px; background: #fff; color: var(--plum); font-weight: 600; box-shadow: 0 .8rem 2.4rem #0008; opacity: 0; transform: translateY(.5rem); transition: opacity .3s, transform .6s var(--out); }
 .use:hover span, .use:focus-visible span { opacity: 1; transform: none; }
@@ -187,7 +188,7 @@ footer { border-top: 1px solid var(--hair); margin: 0 var(--edge); padding: 1.75
   .small-print, footer { grid-template-columns: minmax(0, 1fr); }
   /* The words lie above the app, one feature at a time */
   .screen { --w: min(90vw, max(26rem, 62vw)); --h: min(calc(var(--screen) - 12.5rem), 60rem); border-radius: 26px; }
-  .screen > img { width: auto; max-width: none; }
+  .screen img { object-fit: cover; object-position: 50% 0; }
   .column { left: 1.25rem; right: 1.25rem; top: 5rem; width: auto; max-width: 34rem; margin: 0 auto; transform: none; }
   .column h2 { display: none; }
   .column li { position: absolute; inset: 0 0 auto; padding: 0; text-align: center; opacity: 0; visibility: hidden; transition: opacity .4s, visibility .4s; }
@@ -205,6 +206,16 @@ footer { border-top: 1px solid var(--hair); margin: 0 var(--edge); padding: 1.75
 /* On the narrowest phones the download needs the room. The page links to the source further down as well. */
 @media (max-width: 26rem) { .bar nav a[href^=http] { display: none !important; } }
 @media (hover: none) { .screen:not(.aside) .use span { opacity: 1; transform: none; } .use { place-items: end center; padding-bottom: 5.5rem; } }
+
+/* A low laptop screen: the list moves closer together, so that the longest text stays above the sound */
+@media (max-height: 47rem) and (min-height: 30.01rem) and (min-width: 60.01rem) and (min-aspect-ratio: 1/1) {
+  .column { width: 24rem; }
+  .column h2 { margin-bottom: .7rem; }
+  .column li { padding: .2rem 0; }
+  .column h3 { font-size: 1.25rem; }
+  .column li p { padding: .25rem 0 .4rem; font-size: 1rem; line-height: 1.42; }
+  .keys button { width: 3rem; height: 2.5rem; }
+}
 
 /* A phone on its side */
 @media (max-height: 30rem) and (min-aspect-ratio: 1/1) {
