@@ -7,6 +7,7 @@ It reads the version, the build and the permissions out of the file, and keeps t
 Put the page online only once the release has the file: the list points at it.
 """
 import datetime
+import hashlib
 import json
 import plistlib
 import re
@@ -38,11 +39,14 @@ def main():
         "localizedDescription": news,
         "downloadURL": f"{FILES}v{version}/{ipa.name}",
         "size": ipa.stat().st_size,
+        "sha256": hashlib.sha256(ipa.read_bytes()).hexdigest(),
         "minOSVersion": app["MinimumOSVersion"],
     }
     before = json.loads(LIST.read_text())["apps"][0]["versions"] if LIST.exists() else []
     listed = {
         "name": "Musyca",
+        # Newer versions of AltStore go by the address. Older ones refuse a list without this.
+        "identifier": app["CFBundleIdentifier"] + ".source",
         "subtitle": "New versions of Musyca",
         "description": "Musyca is a free and open source music player.",
         "iconURL": PAGE + "icon.png",
