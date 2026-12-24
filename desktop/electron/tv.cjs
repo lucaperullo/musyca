@@ -2,7 +2,8 @@
 // the remote control. A TV is found by Google Cast or DIAL, or linked with the code its YouTube app shows.
 "use strict";
 
-const crypto = require("node:crypto"), dgram = require("node:dgram"), tls = require("node:tls");
+const crypto = require("node:crypto"), tls = require("node:tls");
+const { shout, services } = require("./lan.cjs");
 
 const LOUNGE = "https://www.youtube.com/api/lounge";
 const YOUTUBE = "233637DE"; // YouTube's number among the Cast apps
@@ -12,67 +13,10 @@ const NOT_THERE = "The TV didn’t answer. Check that it is on and in the same W
 
 // ---- Finding them
 
-/** Asks everyone on the network and hands on each answer. Answers come back to the same port. */
-function shout(port, address, packets, heard, ms) {
-  return new Promise((done) => {
-    const socket = dgram.createSocket({ type: "udp4", reuseAddr: true });
-    const end = () => { try { socket.close(); } catch { /* closed */ } done(); };
-    socket.on("message", (data, from) => { try { heard(data, from.address); } catch { /* not an answer */ } });
-    socket.on("error", end);
-    socket.bind(0, () => {
-      const say = () => packets.forEach((packet) => socket.send(packet, port, address, () => {}));
-      say();
-      setTimeout(say, 700).unref();
-      setTimeout(end, ms);
-    });
-  });
-}
-
-/** The records of a DNS answer. */
-function records(data) {
-  let at = 12;
-  const name = () => {
-    let text = "", back = 0;
-    for (let jumps = 0; jumps < 20;) {
-      const size = data[at++];
-      if (!size) break;
-      if (size >= 192) { const to = ((size & 63) << 8) | data[at++]; back ||= at; at = to; jumps++; continue; }
-      text += (text ? "." : "") + data.toString("utf8", at, at + size);
-      at += size;
-    }
-    if (back) at = back;
-    return text;
-  };
-  const [questions, ...rest] = [4, 6, 8, 10].map((it) => data.readUInt16BE(it)), found = [];
-  for (let i = 0; i < questions; i++) { name(); at += 4; }
-  for (let i = rest[0] + rest[1] + rest[2]; i > 0 && at < data.length; i--) {
-    const owner = name(), type = data.readUInt16BE(at), size = data.readUInt16BE(at + 8);
-    at += 10;
-    const end = at + size, one = { owner, type };
-    if (type === 1) one.address = [...data.subarray(at, end)].join(".");
-    if (type === 33) { one.port = data.readUInt16BE(at + 4); at += 6; one.host = name(); }
-    if (type === 16) {
-      one.text = {};
-      for (let k = at; k < end; k += data[k] + 1) {
-        const [key, ...value] = data.toString("utf8", k + 1, k + 1 + data[k]).split("=");
-        one.text[key] = value.join("=");
-      }
-    }
-    found.push(one);
-    at = end;
-  }
-  return found;
-}
-
-function castDevices(add, ms) {
-  const labels = "_googlecast._tcp.local".split(".").flatMap((it) => [it.length, ...Buffer.from(it)]);
-  const question = Buffer.from([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, ...labels, 0, 0, 12, 0x80, 1]);
-  return shout(5353, "224.0.0.251", [question], (data, from) => {
-    const all = records(data), text = all.find((it) => it.type === 16 && it.text.id)?.text, place = all.find((it) => it.type === 33);
-    // The first capability is a picture. Speakers have none.
-    if (text && place && Number(text.ca) & 1) add({ id: "cast:" + text.id, name: text.fn || "TV", kind: "cast", address: from, port: place.port });
-  }, ms);
-}
+const castDevices = (add, ms) => services("_googlecast._tcp", ({ text, address, port }) => {
+  // The first capability is a picture. Speakers have none.
+  if (text.id && Number(text.ca) & 1) add({ id: "cast:" + text.id, name: text.fn || "TV", kind: "cast", address, port });
+}, ms);
 
 const xml = (text, tag) => text.match(new RegExp(`<(?:\\w+:)?${tag}[^>]*>([^<]*)<`))?.[1]
   ?.replace(/&(amp|lt|gt|quot|apos);/g, (_, it) => ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" })[it]).trim();

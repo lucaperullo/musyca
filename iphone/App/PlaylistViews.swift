@@ -30,12 +30,9 @@ struct PlaylistCover: View {
 struct PlaylistShelf: View {
   @ObservedObject var library: Library
   @ObservedObject var store: PlaylistStore
-  @Binding var expanded: Bool
   var body: some View {
     HStack {
-      NavigationLink {
-        PlaylistIndex(library: library, store: store, expanded: $expanded)
-      } label: {
+      NavigationLink(value: LibraryRoute.playlists) {
         HStack(spacing: 6) {
           Text("Playlists").font(.title2.bold())
           Image(systemName: "chevron.right").font(.subheadline.bold()).foregroundStyle(.secondary)
@@ -61,9 +58,7 @@ struct PlaylistShelf: View {
       ScrollView(.horizontal) {
         LazyHStack(alignment: .top, spacing: 14) {
           ForEach(store.lists) { item in
-            NavigationLink {
-              PlaylistDetail(id: item.id, library: library, store: store, expanded: $expanded)
-            } label: {
+            NavigationLink(value: LibraryRoute.playlist(item.id)) {
               VStack(alignment: .leading, spacing: 2) {
                 PlaylistCover(list: item).padding(.bottom, 7)
                 Text(item.name).font(.subheadline.weight(.semibold))
@@ -79,7 +74,7 @@ struct PlaylistShelf: View {
       }.responsiveScroll().scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned)
         .contentMargins(.horizontal, 20, for: .scrollContent).padding(.horizontal, -20)
     }
-    if store.pending || store.lastIssue != nil {
+    if (store.pending || store.lastIssue != nil) && library.nearby.paired {
       Button {
         Task { await store.sync() }
       } label: {
@@ -94,17 +89,13 @@ struct PlaylistShelf: View {
 }
 
 struct PlaylistIndex: View {
-  @ObservedObject var library: Library
   @ObservedObject var store: PlaylistStore
-  @Binding var expanded: Bool
   @State private var query = ""
   var body: some View {
     List {
       ForEach(store.lists.filter { query.isEmpty || $0.name.localizedStandardContains(query) }) {
         item in
-        NavigationLink {
-          PlaylistDetail(id: item.id, library: library, store: store, expanded: $expanded)
-        } label: {
+        NavigationLink(value: LibraryRoute.playlist(item.id)) {
           HStack(spacing: 13) {
             PlaylistCover(list: item, radius: 9).frame(width: 64, height: 64)
             VStack(alignment: .leading, spacing: 5) {
@@ -201,6 +192,7 @@ struct PlaylistDetail: View {
               Label("Add songs", systemImage: "plus.circle.fill").font(.headline).frame(
                 maxWidth: .infinity, minHeight: 54)
             }
+            if !list.tracks.isEmpty { GoesWell(list: list, library: library, store: store).id(id) }
           }.padding(.horizontal, 20).padding(.bottom, 30)
         }.responsiveScroll()
           .pageWash(items.first)
@@ -241,12 +233,12 @@ struct PlaylistSheets: View {
         Group {
           switch sheet {
           case .new(let songs):
-            PlaylistEditor(store: store, list: Playlist(name: "", tracks: songs), creating: true)
+            NewPlaylist(store: store, library: library, list: Playlist(name: "", tracks: songs))
           case .edit(let id):
             if let list = store.list(id) {
-              PlaylistEditor(store: store, list: list, creating: false)
+              PlaylistEditor(store: store, list: list)
             }
-          case .choose(let song): PlaylistChooser(song: song, store: store)
+          case .choose(let song): PlaylistChooser(song: song, store: store, library: library)
           case .add(let id): PlaylistPicker(id: id, library: library, store: store)
           }
         }.toolbar {
@@ -268,10 +260,11 @@ struct PlaylistSheets: View {
 struct PlaylistChooser: View {
   let song: Track
   @ObservedObject var store: PlaylistStore
+  let library: Library
   var body: some View {
     List {
       NavigationLink {
-        PlaylistEditor(store: store, list: Playlist(name: "", tracks: [song]), creating: true)
+        NewPlaylist(store: store, library: library, list: Playlist(name: "", tracks: [song]))
       } label: {
         Label("New playlist", systemImage: "plus.circle.fill").foregroundStyle(.pink)
       }
@@ -297,7 +290,6 @@ struct PlaylistChooser: View {
 struct PlaylistEditor: View {
   @ObservedObject var store: PlaylistStore
   @State var list: Playlist
-  let creating: Bool
   var body: some View {
     List {
       Section {
@@ -316,17 +308,15 @@ struct PlaylistEditor: View {
         }
       }
     }.environment(\.editMode, .constant(.active)).responsiveScroll()
-      .navigationTitle(creating ? "New playlist" : "Edit playlist").navigationBarTitleDisplayMode(
+      .navigationTitle("Edit playlist").navigationBarTitleDisplayMode(
         .inline
       )
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
-          Button(creating ? "Create" : "Save") {
+          Button("Save") {
             let ids = Set(list.tracks.map(\.id))
             list.picks.removeAll { !ids.contains($0) }
-            if store.save(list) {
-              store.sheet = creating && list.tracks.isEmpty ? .add(list.id) : nil
-            }
+            if store.save(list) { store.sheet = nil }
           }.disabled(
             list.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
               || list.name.count > 80 || list.detail.count > 280)

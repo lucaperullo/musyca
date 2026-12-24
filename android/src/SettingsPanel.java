@@ -29,6 +29,10 @@ final class SettingsPanel extends FrameLayout {
     final int margin;
     /** Brings the open section up to date */
     Runnable live;
+    /** Homes that can be joined, on top of the Home section */
+    LinearLayout near;
+    String drawnNear="";
+    EditText codeField;
     float origin;
 
     static float lyricSize(Store db){return switch(db.prefs.getString("lyricSize","Medium")){case "Small" -> 22;case "Large" -> 36;default -> 28;};}
@@ -97,7 +101,7 @@ final class SettingsPanel extends FrameLayout {
         if(lp.width!=width){lp.width=Math.max(1,width);mark.setLayoutParams(lp);}
     }
     void fill(){
-        live=null;a.player.trip.onChange=null;body.removeAllViews();
+        live=null;near=null;codeField=null;a.player.trip.onChange=null;body.removeAllViews();
         switch(shown){case 0 -> look();case 1 -> sound();case 2 -> television();case 3 -> home();case 4 -> library();default -> about();}
         update();
     }
@@ -194,7 +198,33 @@ final class SettingsPanel extends FrameLayout {
         p.findTVs();
     }
 
+    void nearby(){
+        if(near==null)return;
+        List<Nearby.Home> homes=a.player.near();
+        String state=Main.names(homes)+(a.player.joining==null?"":a.player.joining.id);
+        if(state.equals(drawnNear))return;
+        drawnNear=state;near.removeAllViews();codeField=null;
+        for(Nearby.Home home:homes){
+            LinearLayout card=a.add(near,a.box(false),-1,-2,0,0,0,14);frame(card);
+            boolean joining=a.player.joining!=null&&a.player.joining.id.equals(home.id);
+            line(card,home.name,home.open?"In this Wi-Fi":"In this Wi-Fi. It asks for its setup code.",
+                home.open?pill(joining?"Joining…":"Join",0,()->a.join(home)):new Space(a));
+            if(!home.open){
+                EditText field=code(card,"Setup code",text->connect("",text));if(codeField==null)codeField=field;
+                a.gap(card,14);
+            }
+        }
+    }
+    void askCode(){
+        EditText field=codeField;if(field==null)return;
+        field.postDelayed(()->{
+            field.requestFocus();sc.smoothScrollTo(0,0);
+            a.getSystemService(android.view.inputmethod.InputMethodManager.class).showSoftInput(field,0);
+        },420);
+    }
+
     void home(){
+        near=a.add(body,a.box(false),-1,-2);drawnNear="";nearby();
         if(!Edition.KNOWS_HOME&&!a.db.paired()){invitation();return;}
         heading("At home",true);
         LinearLayout card=panel(0);card.setPadding(a.dp(15),a.dp(15),a.dp(15),a.dp(11));
@@ -241,6 +271,12 @@ final class SettingsPanel extends FrameLayout {
         LinearLayout server=panel(0);
         toggle(server,"Tell me when someone adds a song","","sharedNotices",null);rule(server);
         TextView address=line(server,a.db.prefs.getString("homeName",Edition.HOME),"Not in reach right now",pill("Reconnect",R.drawable.ic_rotate_cw,()->connect("","")));
+        if(a.db.paired()){
+            rule(server);
+            line(server,"Forget this home","",pill("Forget",0,()->new android.app.AlertDialog.Builder(a)
+                .setMessage("Forget "+a.db.prefs.getString("homeName",Edition.HOME)+"? Its songs leave your library. Songs saved here stay.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Forget",(d,k)->a.forgetHome()).show()));
+        }
         LinearLayout change=a.add(body,a.box(true),-1,46,3,0,0,0);
         a.add(change,a.text("Change the connection",13.5f,0xb0ffffff,520),-2,-1);
         ImageView chevron=a.add(change,a.icon(R.drawable.ic_chevron_right,0xb0ffffff,5),26,26);
@@ -312,12 +348,12 @@ final class SettingsPanel extends FrameLayout {
             live=()->{progress.setText(a.player.trip.status);save.setText(a.player.trip.running?"Stop":"Save");};
             a.player.trip.onChange=live;
         }
-        int heard=a.db.recent.size();
+        int heard=a.db.recent.size();boolean kept=heard>0||!a.db.plays.isEmpty();
         TextView clear=pill("Clear",0,()->a.menu("Clear your listening history?",i->{
             if(i!=0)return;
-            a.db.recent.clear();a.db.save();a.render(false);fill();
+            a.db.recent.clear();a.db.forgetPlays();a.db.save();a.render(false);fill();
         },"Remove "+heard+(heard==1?" song":" songs"),"Keep it"));
-        clear.setEnabled(heard>0);clear.setAlpha(heard>0?1:.4f);
+        clear.setEnabled(kept);clear.setAlpha(kept?1:.4f);
         line(panel(14),"Listening history",heard==0?"Nothing yet":heard+(heard==1?" song":" songs")+", kept only here",clear);
         note("Your history stays on this phone. Discover asks YouTube Music for songs like the ones you love.");
     }
@@ -399,12 +435,13 @@ final class SettingsPanel extends FrameLayout {
         a.add(parent,f,-1,46);f.setSingleLine();f.setHint(hint);f.setTextSize(15);f.setInputType(type);f.setTextColor(UI.WHITE);f.setHintTextColor(0x80ffffff);
         f.setBackground(UI.shape(0x42000000,a.dp(23),0x1fffffff));a.pad(f,16,0);
     }
-    void code(LinearLayout parent,String hint,Consumer<String> done){code(parent,hint,"Connect",129,done);}
-    void code(LinearLayout parent,String hint,String action,int type,Consumer<String> done){
+    EditText code(LinearLayout parent,String hint,Consumer<String> done){return code(parent,hint,"Connect",129,done);}
+    EditText code(LinearLayout parent,String hint,String action,int type,Consumer<String> done){
         LinearLayout row=a.add(parent,a.box(true),-1,48);row.setBackground(UI.shape(0x42000000,a.dp(24),0x1fffffff));a.pad(row,5,5);
         EditText f=a.add(row,new EditText(a),0,-1);f.setSingleLine();f.setHint(hint);f.setTextSize(15);f.setInputType(type);f.setTypeface(Typeface.DEFAULT);f.setTextColor(UI.WHITE);f.setHintTextColor(0x80ffffff);f.setBackground(null);a.pad(f,12,0);
         TextView go=a.add(row,a.tap(a.label(action,14,UI.WHITE),()->{String text=f.getText().toString();f.setText("");done.accept(text);}),-2,-1);
         go.setPadding(a.dp(17),0,a.dp(17),0);go.setBackground(a.gradient(0xffff4f76,0xffff2753,19));
+        return f;
     }
     void badge(LinearLayout l,int glyph,int colour,int size){
         ImageView v=a.add(l,a.icon(glyph,UI.WHITE,6),size,size);

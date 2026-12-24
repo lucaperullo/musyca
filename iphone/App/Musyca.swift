@@ -77,6 +77,11 @@ struct WithOpening<Content: View>: View {
         content.accessibilityHidden(stage != .done)
       }
     }
+    .onChange(of: stage, initial: true) { _, value in
+      guard value == .done, !library.opened else { return }
+      library.opened = true
+      library.offerHome()
+    }
     .overlay {
       if stage != .done {
         Opening(
@@ -113,15 +118,23 @@ struct MusicView: View {
   @State private var expanded = false
   @State private var settings = false
   @State private var tab = 0
+  @State private var path: [LibraryRoute] = []
   private var onlineRefreshDelay: Double { library.online ? 15 : 5 }
   @ViewBuilder private func page(_ id: Int) -> some View {
     switch id {
     case 0:
-      NavigationStack {
-        LibraryPage(
-          library: library, player: player, expanded: $expanded, importing: $importing,
-          settings: $settings
-        ).toolbar(.hidden, for: .navigationBar)
+      NavigationStack(path: $path) {
+        LibraryPage(library: library, player: player, expanded: $expanded, importing: $importing)
+          .toolbar(.hidden, for: .navigationBar)
+          .navigationDestination(for: LibraryRoute.self) { route in
+            switch route {
+            case .playlists: PlaylistIndex(store: library.playlists)
+            case .playlist(let id):
+              PlaylistDetail(id: id, library: library, store: library.playlists, expanded: $expanded).id(id)
+            case .mix(let id):
+              MixDetail(id: id, library: library, mixes: library.mixes, expanded: $expanded).id(id)
+            }
+          }
       }
     case 3:
       DiscoverPage(
@@ -156,6 +169,14 @@ struct MusicView: View {
   }
   private var tabs: some View {
     MacWorkspace(library: library, player: player, expanded: $expanded, showQueue: $showMacQueue) {
+      MacSidebar(
+        library: library, player: player, store: library.playlists, mixes: library.mixes, nearby: library.nearby,
+        open: tab == 0 ? path.last : nil
+      ) { route in
+        open(0)
+        path = [route]
+      }
+    } content: {
       MacCard(scroll: scrolls[tab] ?? PageScroll()) { sections.environment(\.colorScheme, .dark) }
     }
   }
@@ -169,6 +190,7 @@ struct MusicView: View {
   #endif
   var body: some View {
     tabs
+      .environment(\.settingsShown, $settings)
       .background {
         MotionAnchor(
           updating: phase == .active && expanded && library.playing && !library.buffering,
@@ -210,7 +232,18 @@ struct MusicView: View {
       .overlay(alignment: .top) { NoticeLayer(player: player) }
       .onChange(of: expanded, initial: true) { _, open in player.covered = open }
       .onChange(of: library.choosingTV) { _, wanted in if wanted { settings = true } }
-      .onChange(of: phase) { _, value in if value == .active { player.wakeTV() } }
+      .onChange(of: library.choosingHome) { _, wanted in if wanted { settings = true } }
+      .task(id: followServer) { if followServer { await library.watchForHomes() } }
+      .task {
+        try? await Task.sleep(for: .seconds(20))
+        if !Task.isCancelled && !playbackCheckActive { await library.mixes.makeIfDue(library) }
+      }
+      .onChange(of: phase) { _, value in
+        if value == .active {
+          player.wakeTV()
+          Task { await library.mixes.makeIfDue(library) }
+        }
+      }
       .onChange(of: library.current?.id) { _, id in
         if let current = library.current {
           if !playbackCheckActive { library.remember(current) }

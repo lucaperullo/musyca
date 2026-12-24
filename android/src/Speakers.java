@@ -65,6 +65,10 @@ final class Speakers {
     Dialog sheet;
     String revision="";
     Speakers(Main main){a=main;db=a.db;player=a.player;}
+    void forget(){
+        if(sheet!=null)sheet.dismiss();
+        status=null;index=0;revision="";queue.clear();saved.clear();pending.clear();failed.clear();
+    }
     Song current(){return index>=0&&index<queue.size()?queue.get(index):null;}
     boolean playing(){return status!=null&&status.optBoolean("playing");}
     void attach(LinearLayout parent){
@@ -166,8 +170,8 @@ final class Speakers {
     void update(boolean rebuild){
         Song s=current();
         if(title!=null){
-            title.setText(s==null?"Home speakers":s.title);
-            sub.setText(s==null?"Shared queue  ·  Add songs":"Home  ·  "+(status.optBoolean("loading")?"Loading":playing()?"Playing":"Paused")+"  ·  "+queue.size()+" in queue");
+            title.setText(s==null?a.db.prefs.getString("homeName","Home speakers"):s.title);
+            sub.setText(s==null?"Shared queue  ·  Add songs":a.db.prefs.getString("homeName","Home server")+"  ·  "+(status.optBoolean("loading")?"Loading":playing()?"Playing":"Paused")+"  ·  "+queue.size()+" in queue");
             toggle.setImageResource(s==null?R.drawable.ic_plus:playing()?R.drawable.ic_pause_fill:R.drawable.ic_play_fill);
         }
         if(sheet==null||status==null)return;
@@ -209,7 +213,7 @@ final class Speakers {
         sheet=new Dialog(a);sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout shell=a.box(false);
         LinearLayout heading=a.add(shell,a.box(true),-1,72,16,0,16,0);
-        a.gap(heading,58);a.add(heading,a.label("Home speakers",17,UI.WHITE),0,-1);
+        a.gap(heading,58);a.add(heading,a.label(a.db.prefs.getString("homeName","Home speakers"),17,UI.WHITE),0,-1);
         TextView done=a.add(heading,a.tap(a.label("Done",15,UI.PINK),()->sheet.dismiss()),58,44);
         done.setBackground(UI.shape(0x20ffffff,a.dp(24),0x33ffffff));
         ScrollView sc=a.add(shell,new ScrollView(a),-1,0);a.scrollRate(sc);sc.setVerticalScrollBarEnabled(false);

@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-// Only an explicit setup code may supply a new trust anchor. Discovery never does.
+// A new trust anchor comes from a setup code, or from a home that was joined: see HomeNearby.swift.
 struct HomeSetup: Codable {
   let name: String
   let host: String
@@ -20,16 +20,21 @@ struct HomeSetup: Codable {
           let invitation = try? JSONDecoder().decode(Invitation.self, from: data)
     else { throw HomeError("Check the home setup code.") }
     let profile = invitation.server
-    let parts = profile.host.split(separator: ".", omittingEmptySubsequences: false)
-    let ip = parts.compactMap { UInt8($0) }
-    guard ip.count == 4, profile.host == ip.map({ String($0) }).joined(separator: "."),
-          ip[0] == 10 || (ip[0] == 172 && (16...31).contains(ip[1])) || (ip[0] == 192 && ip[1] == 168),
-          (1024...65535).contains(profile.port), (1...48).contains(profile.name.count),
-          invitation.password.count >= 20, SecCertificateCreateWithData(nil, profile.cert as CFData) != nil
-    else { throw HomeError("Use a valid local network profile.") }
+    try profile.check(key: invitation.password)
     if let old = Login.load(), old.server?.cert != profile.cert {
       throw HomeError("This device is paired with another home.")
     }
     return Login(username:"iphone", password:invitation.password, server:profile)
+  }
+
+  /// The same rules for a code and for a home that lets this device in.
+  func check(key: String) throws {
+    let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+    let ip = parts.compactMap { UInt8($0) }
+    guard ip.count == 4, host == ip.map({ String($0) }).joined(separator: "."),
+          ip[0] == 10 || (ip[0] == 172 && (16...31).contains(ip[1])) || (ip[0] == 192 && ip[1] == 168),
+          (1024...65535).contains(port), (1...48).contains(name.count),
+          key.count >= 20, SecCertificateCreateWithData(nil, cert as CFData) != nil
+    else { throw HomeError("Use a valid local network profile.") }
   }
 }

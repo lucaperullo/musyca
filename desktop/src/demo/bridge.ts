@@ -62,10 +62,17 @@ const online = (video: Video): Track => ({ key: "yt-" + video.id, title: video.t
 const shuffled = <T,>(items: T[]) => items.map((it) => [Math.random(), it] as const).sort((a, b) => a[0] - b[0]).map(([, it]) => it);
 const matches = (song: Track, text: string) => `${song.title} ${song.artist}`.toLowerCase().includes(text.trim().toLowerCase());
 
+const mix = (id: string, name: string, why: string, own: number[], found: number[]) => ({ id, name, why, made: 0, tracks: [...own.map((i) => tracks[i]), ...found.map((i) => online(catalogue[i]))] });
 const memory = {
   settings: { launchSound: false, openedBefore: true, volume: 0.8 }, tracks,
   hearts: { songs: [tracks[0], tracks[2], online(catalogue[5]), tracks[5], online(catalogue[1])], version: -1, aliases: null, pending: [] },
   shelf: { listener: "demo", lists: [list("A", "Slow Sunday", 0, 1, 2, 3), list("B", "Night drive", 3, 5, 6, 4), list("C", "Kitchen radio", 7, 6, 4, 5)], dirty: [], deleted: [] },
+  plays: [], mixes: { day: new Date().toDateString(), list: [
+    mix("repeat", "On repeat", "What you play most right now", [2, 0, 5, 3, 7, 1], [3, 8]),
+    mix("artist:nightferry", "Night Ferry and more", "Because you like Night Ferry", [4, 2, 6], [0, 12, 16, 3, 10, 6, 14, 9, 5]),
+    mix("new", "New for you", "Artists you don’t know yet", [6], [13, 17, 2, 4, 10, 15, 7, 11, 5, 8, 1]),
+    mix("day", "Your evenings", "What you play at this time", [7, 4, 1], [15, 6, 11, 9, 16, 0, 12, 14, 2]),
+  ] },
   lyrics: { ...Object.fromEntries(tracks.map((track) => [track.key, { plain: "Instrumental" }])), ...words },
 };
 const only = (what: string) => async () => { throw new Error(`${what} in the app itself. This page only has its own eight songs.`); };
@@ -74,7 +81,7 @@ export const bridge: Bridge = {
   start: async () => ({ memory, home: null, platform: /win/i.test(navigator.platform) ? "win32" : "linux", test: null }),
   remember: async () => {}, forgetSong: async () => {}, share: async () => {}, forgetHome: async () => {}, lyricsFile: async () => null,
   neighbours: async (id) => shuffled(catalogue.filter((it) => it.id !== id)), lyrics: async () => null, homeSongs: async () => [], homeSave: async () => {}, homePlaylists: async () => [],
-  import: only("Adding your own files works"), pair: only("Pairing works"),
+  import: only("Adding your own files works"), pair: only("Pairing works"), frame: async () => {}, homeLook: async () => ({ homes: [], mine: false }), homeJoin: only("Joining a home works"),
   podcasts: async () => ({ shows: [], episodes: [] }), show: async () => ({ name: "", by: "", episodes: [], more: null }),
   tvFind: async () => [], tvLink: only("Playing on a TV works"), tvConnect: async () => {}, tvDo: async () => {}, onTV: () => {},
   search: async (text) => {

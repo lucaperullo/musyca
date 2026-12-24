@@ -54,6 +54,8 @@ extension Library {
             "heartVersion": favourites.watchRevision,
           ])
         try Task.checkCancellation()
+        // Forgotten while the home answered
+        guard Login.load() != nil else { continue }
         receiveSpeakerState(state)
         if favourites.revision < 0 {
           await favourites.flush(self)

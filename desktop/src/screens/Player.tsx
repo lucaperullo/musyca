@@ -5,7 +5,6 @@ import { stamp } from "../model";
 import { Button, Cover, Glass, GlassIcon, HeartButton, MenuButton, Segments, Slider, Spinner, Wash, type Item } from "../parts";
 import { Lyrics } from "./Lyrics";
 import { Queue } from "./Queue";
-import { settingsAt } from "./Settings";
 
 /** The song's position. It moves by itself, without the rest of the screen redrawing. */
 export function Rail({ asleep }: { asleep?: boolean }) {
@@ -112,21 +111,24 @@ function Heading() {
   );
 }
 
-const outputs = (): Item[] => {
+export const outputs = (): Item[] => {
   const { tv, home, route } = app;
   return [
     ...(home ? [
       { label: "Automatic", checked: !tv && route === "automatic", run: () => app.select("automatic") },
       { label: home.name, checked: !tv && route === "home", run: () => app.select("home") },
-    ] : []),
+    ] : app.homes.map((it): Item => ({ label: `Join ${it.name}`, icon: "speakers", run: () => void app.join(it) }))),
     { label: `This ${app.device}`, checked: !tv && (!home || route === "here"), run: () => (home ? app.select("here") : app.leaveTV()) }, "line",
     ...(tv ? [{ label: tv.name, checked: true }, { label: "Disconnect", icon: "close" as const, run: () => app.leaveTV() }]
-      : [{ label: "Play on a TV…", icon: "tv" as const, run: () => { settingsAt("tv"); app.open({ kind: "settings" }); } }]),
+      : [{ label: "Play on a TV…", icon: "tv" as const, run: () => app.open({ kind: "settings", at: "tv" }) }]),
   ];
 };
 function Where({ glass }: { glass?: boolean }) {
   const { shared, home, device, tv } = useApp(), inside = <><Icon name={tv ? "tv" : shared ? "speakers" : "computer"} size={17} />{tv ? tv.name : shared ? home!.name : `This ${device}`}</>;
-  return <MenuButton className="where" aria-label="Where music plays" items={outputs}>{glass ? <Glass radius={19}>{inside}</Glass> : inside}</MenuButton>;
+  return <span className="where-to">
+    {shared && <Button className="pill slim" disabled={app.fetching} title={`Take the music off ${home!.name}`} onClick={() => app.select("here")}>{app.fetching ? "Fetching…" : "Play here"}</Button>}
+    <MenuButton className="where" aria-label="Where music plays" items={outputs}>{glass ? <Glass radius={19}>{inside}</Glass> : inside}</MenuButton>
+  </span>;
 }
 
 /** The cover travels between the bar and the big player, while the rest slides. */

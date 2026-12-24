@@ -4,13 +4,16 @@ import SwiftUI
 struct HomeSettings: View {
   @ObservedObject var library: Library
   @ObservedObject var room: Speakers
+  @ObservedObject var nearby: Nearby
+  @FocusState private var typing: Bool
   @AppStorage("sharedNotices") private var shared = true
   @AppStorage("host") private var host = HomeAPI.defaultHost
   @AppStorage("pairedHomeName") private var homeName = Edition.home
-  @State private var paired = Edition.knowsHome || Login.load() != nil
+  private var paired: Bool { Edition.knowsHome || nearby.paired }
   @State private var password = ""
   @State private var open = false
   @State private var trying = false
+  @State private var forgetting = false
   @State private var level: Double?
   private var state: Status? { room.snapshot }
   private var online: Bool { library.online && state != nil }
@@ -18,7 +21,22 @@ struct HomeSettings: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
+      if let home = nearby.offered {
+        SettingsLine(label: home.name, detail: home.open ? "In this network" : "In this network · Needs its setup code") {
+          SettingsPill(nearby.joining ? "Joining…" : "Join") { library.join(home) }.disabled(nearby.joining)
+        }.panel().padding(.bottom, 20)
+      }
       if paired { known } else { invitation }
+    }
+    .onChange(of: nearby.wantsCode, initial: true) { _, wanted in
+      guard wanted else { return }
+      nearby.wantsCode = false
+      open = true
+      // Once the section is in place
+      Task {
+        try? await Task.sleep(for: .milliseconds(450))
+        typing = true
+      }
     }
   }
 
@@ -38,7 +56,7 @@ struct HomeSettings: View {
   }
   private func code(_ hint: String, action: String) -> some View {
     HStack(spacing: 8) {
-      SecureField(hint, text: $password).textFieldStyle(.plain).padding(.leading, 15).frame(height: 38).onSubmit(connect)
+      SecureField(hint, text: $password).focused($typing).textFieldStyle(.plain).padding(.leading, 15).frame(height: 38).onSubmit(connect)
       Button(action: connect) {
         Text(trying ? "Connecting…" : action).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
           .padding(.horizontal, 16).frame(height: 38).background(Color.pink.gradient, in: .capsule)
@@ -78,7 +96,19 @@ struct HomeSettings: View {
       }
       SettingsRule()
       SettingsLine(label: Edition.homeSpeakers, detail: speakers) { AirPlay().frame(width: 44, height: 44) }
+      if nearby.paired {
+        SettingsRule()
+        SettingsLine(label: "Forget this home", detail: "Playlists and favourites stay") {
+          SettingsPill("Forget") { forgetting = true }
+        }
+      }
     }.panel()
+    .confirmationDialog(
+      "Forget \(homeName)? Its songs leave your library. Songs saved here stay.", isPresented: $forgetting,
+      titleVisibility: .visible
+    ) {
+      Button("Forget", role: .destructive) { library.forgetHome() }
+    }
     Button { withAnimation(.smooth(duration: 0.25)) { open.toggle() } } label: {
       HStack(spacing: 6) {
         Text("Change the connection")
@@ -149,13 +179,10 @@ struct HomeSettings: View {
           let code = password.trimmingCharacters(in: .whitespacesAndNewlines)
           let login = try code.hasPrefix("home1.") ? HomeSetup.read(code) :
             Login(username: "iphone", password: password, server: Login.load()?.server)
-          _ = try await HomeAPI.pair(login)
-          if let profile = login.server {
-            host = profile.host
-            UserDefaults.standard.set(profile.name, forKey: "pairedHomeName")
-          }
+          try await library.pairHome(login)
+          if let profile = login.server { library.adopt(profile) }
           password = ""
-          paired = true
+          nearby.paired = true
         }
         let latest = try await library.api.control("status")
         library.receiveSpeakerState(latest)

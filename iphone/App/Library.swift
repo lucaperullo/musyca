@@ -2,34 +2,7 @@ import AVFoundation
 import CryptoKit
 import SwiftUI
 
-struct Track: Identifiable, Codable, Hashable {
-  let key: String
-  var remote: String?
-  var title: String
-  var artist: String
-  let ext: String
-  var seconds: Double
-  var original: String?
-  var pending: Bool?
-  var video: Video?
-  static func online(_ v: Video) -> Track {
-    Track(
-      key: "yt-" + v.id, title: v.title, artist: v.artist, ext: "stream", seconds: v.seconds,
-      video: v)
-  }
-  var id: String { key }
-  var episode: Bool { video?.podcast == true }
-  var name: String { original ?? "\(artist) - \(title).\(ext)" }
-  static let directory = URL.applicationSupportDirectory.appendingPathComponent(
-    "Music", isDirectory: true)
-  var url: URL { Self.directory.appendingPathComponent(key).appendingPathExtension(ext) }
-  var tripURL: URL { Self.directory.appendingPathComponent(key + ".trip.m4a") }
-  var travelCopy: Bool { FileManager.default.fileExists(atPath: tripURL.path) }
-  var playbackURL: URL { travelCopy ? tripURL : url }
-  var saved: Bool { travelCopy || (video == nil && FileManager.default.fileExists(atPath: url.path)) }
-  var artworkFile: URL { Self.directory.appendingPathComponent(key + ".jpg") }
-  var lyrics: URL { Self.directory.appendingPathComponent(key + ".json") }
-
+extension Track {
   var sharedLyrics: URL { Self.directory.appendingPathComponent(key + ".shared.json") }
   var cachedSharedWords: [Word]? {
     guard let data = try? Data(contentsOf: sharedLyrics) else { return nil }
@@ -153,12 +126,22 @@ enum Output: String, CaseIterable {
   static let shortName = "Phone"
   static let speakers = "Home server"
   #endif
+  /// In an output menu
+  var label: String { self == .phone ? "This \(rawValue)" : self == .home ? Self.house : rawValue }
+  /// The home under the name it has given itself
+  static var house: String { UserDefaults.standard.string(forKey: "pairedHomeName") ?? home.rawValue }
+  static var houseSpeakers: String { UserDefaults.standard.string(forKey: "pairedHomeName") ?? speakers }
 }
 
 @MainActor
 final class Library: ObservableObject {
   @Published var tracks: [Track] = []
   @Published var recent: [Track] = []
+  /// What was heard here, newest first
+  @Published private(set) var plays: [Play] = []
+  let mixes = MixStore()
+  private let playsFile = Track.directory.appendingPathComponent("plays.json")
+  private var keepsPlays = true
   let outputHere = RoomOutput()
   @Published var joined = false { didSet { outputHere.join(joined) } }
   @Published var hereVolume = 0.18 { didSet { outputHere.volume(hereVolume) } }
@@ -203,9 +186,16 @@ final class Library: ObservableObject {
   private(set) lazy var discovery = DiscoveryFeed(self)
   /// The player asked for Settings at the TV section
   @Published var choosingTV = false
+  /// A home asked for Settings at its own section
+  @Published var choosingHome = false
+  let nearby = Nearby()
+  /// The launch is over: what is said now is seen
+  @Published var opened = false
   let api = HomeAPI.shared
   private var queue: [Track] = []
   private var lastSpeakerContact: TimeInterval = 0
+  /// The home has answered since it was last out of reach. When it has not, it is coming into reach.
+  var reached = false
   private let index = Track.directory.appendingPathComponent("library.json")
   var useHome: Bool { online && route != .phone }
   var current: Track? { remoteTrack ?? player.current }
@@ -219,11 +209,28 @@ final class Library: ObservableObject {
   func lostSpeakerContact() {
     if ProcessInfo.processInfo.systemUptime - lastSpeakerContact < 8 { return }
     online = false
+    reached = false
     speakers.snapshot = nil
-    if remoteTrack != nil { detachPlayer() }
+    if remoteTrack != nil {
+      offerToGoOn()
+      detachPlayer()
+    }
   }
 
-  private func detachPlayer() {
+  /// The home went away while it played: the music can go on here, at the last second it was heard at.
+  private func offerToGoOn() {
+    guard route != .phone, let status, status.playing, let song = remoteTrack, song.video != nil || song.saved
+    else { return }
+    let list = resolved(Array(playbackQueue.dropFirst(currentIndex)))
+    let heard = status.position + max(0, lastSpeakerContact - (status.anchor ?? lastSpeakerContact))
+    let at = song.seconds > 0 ? min(song.seconds, heard) : heard
+    player.show(
+      MusicNotice(
+        title: "\(homeName) is out of reach", detail: "The music can go on here", icon: "wifi.slash",
+        action: "Play here", run: { Task { await self.goOn(list, at: at) } }))
+  }
+
+  func detachPlayer() {
     joined = false
     guard remoteTrack != nil else { return }
     matchingTask?.cancel()
@@ -242,7 +249,9 @@ final class Library: ObservableObject {
   }
 
   init() {
+    player.played = { [weak self] play in self?.heard(play) }
     player.trackChanged = { [weak self] song, token in
+      self?.staysHere(song)
       self?.lyrics(for: song, token: token)
     }
     player.replaced = { [weak self] in self?.discovery.replaced() }
@@ -265,6 +274,7 @@ final class Library: ObservableObject {
         tracks = try JSONDecoder().decode([Track].self, from: Data(contentsOf: index))
       }
     } catch { problem = error.localizedDescription }
+    readPlays()
     #if targetEnvironment(macCatalyst)
     if let song = resumable { player.show(song, playing: false) }
     active = NotificationCenter.default.addObserver(
@@ -305,6 +315,35 @@ final class Library: ObservableObject {
     recent = []
     UserDefaults.standard.removeObject(forKey: "listeningHistory")
     UserDefaults.standard.removeObject(forKey: "recentVideos")
+    plays = []
+    keepsPlays = true
+    writePlays()
+  }
+
+  private func readPlays() {
+    if FileManager.default.fileExists(atPath: playsFile.path) {
+      do { plays = try JSONDecoder().decode([Play].self, from: Data(contentsOf: playsFile)) } catch {
+        // A file that can't be read is left as it is.
+        keepsPlays = false
+      }
+    } else {
+      // The first start with a history: the recent songs count as heard.
+      plays = Play.start(from: recent, now: Date(), library: Set(tracks.map(\.id)))
+      writePlays()
+    }
+  }
+
+  private func writePlays() {
+    guard keepsPlays else { return }
+    try? JSONEncoder().encode(plays).write(
+      to: playsFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+  }
+
+  private func heard(_ play: Play) {
+    var play = play
+    if tracks.contains(where: { $0.id == play.key }) { play.song = nil }
+    plays = Array(([play] + plays).prefix(Play.limit))
+    writePlays()
   }
 
   var playbackQueue: [Track] { remoteTrack == nil ? player.queue : queue }
@@ -346,6 +385,8 @@ final class Library: ObservableObject {
     defer { checking = false }
     do {
       let list = try await api.songs()
+      // The home was forgotten while it answered.
+      guard Login.load() != nil else { return }
       Task { await playlists.sync() }
       if !online { online = true }
       Task {
@@ -447,6 +488,15 @@ final class Library: ObservableObject {
     } catch { problem = error.localizedDescription }
   }
 
+  /// A song only this device has, chosen while the home has a queue: the output is here from then on,
+  /// so that the queue neither hides nor stops it.
+  private func staysHere(_ song: Track?) {
+    guard let song, route == .automatic, online, !homeCanPlay(song), !(speakers.snapshot?.queue ?? []).isEmpty
+    else { return }
+    route = .phone
+    detachPlayer()
+  }
+
   /// Episodes have none to look for.
   private func lyrics(for song: Track?, token: UInt64) {
     guard song?.episode == true else { return startAutomaticLyrics(song, token: token) }
@@ -525,14 +575,22 @@ final class Library: ObservableObject {
   // Joining a room never sends a play, seek, clear or queue replacement.
   func select(_ output: Output) async {
     player.leaveTV()
+    if output == .phone { return await playHere() }
+    // Back to the home: what plays here stops.
+    let back = output == .home || route == .phone
     route = output
-    if output == .phone {
-      joined = false
-      detachPlayer()
-      return
+    if online {
+      if back && player.current != nil { player.stop() }
+      // Chosen by hand, so it isn't a home that comes by.
+      reached = true
+      if let snapshot = speakers.snapshot { receiveSpeakerState(snapshot) }
     }
-    if let snapshot = speakers.snapshot, online { receiveSpeakerState(snapshot) }
-    do { receiveSpeakerState(try await api.control("status")) } catch {
+    do {
+      let state = try await api.control("status")
+      if back && player.current != nil { player.stop() }
+      reached = true
+      receiveSpeakerState(state)
+    } catch {
       if !Task.isCancelled {
         notice = error.localizedDescription
         lostSpeakerContact()
@@ -577,8 +635,27 @@ final class Library: ObservableObject {
           title: "Added to shared queue", detail: song.title, icon: "music.note.list", cover: song))
     }
     lastSpeakerContact = ProcessInfo.processInfo.systemUptime
+    let arrived = !reached
+    reached = true
     if !online { online = true }
     if route == .phone {
+      speakers.snapshot = value
+      return
+    }
+    // A home that comes into reach never takes away a song that plays here.
+    if arrived && player.current != nil && player.playing {
+      route = .phone
+      speakers.snapshot = value
+      if remoteTrack != nil { detachPlayer() }
+      player.show(
+        MusicNotice(
+          title: "\(homeName) is here", detail: "Your music stays here", icon: "hifispeaker.2.fill",
+          action: "Play there", run: { Task { await self.playThere() } }))
+      return
+    }
+    // A song only this device has goes on here, whatever the home plays.
+    if let mine = player.current, !homeCanPlay(mine), player.playing || !value.playing {
+      if remoteTrack != nil { detachPlayer() }
       speakers.snapshot = value
       return
     }

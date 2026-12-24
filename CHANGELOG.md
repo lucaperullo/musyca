@@ -1,5 +1,28 @@
 # Changes
 
+## 1.2.0
+
+- **A home that says it is there.** Musyca Home now announces itself in your Wi-Fi. The apps offer to join it
+  with one tap, and find it again by themselves when its address changes.
+- **A code, if you want one.** Choose a code for your home, and new devices are asked for it once, when they
+  join. Without one, everybody in your Wi-Fi can join.
+- **Play here.** One tap takes the music off the home and goes on here, at the same second. A home that comes
+  into reach no longer takes away what you are listening to, and one that disappears offers to go on here.
+- **Made for you.** Musyca makes playlists from what you love and play: what is on repeat, more around your
+  favourite artists, artists you don't know yet, songs you haven't heard for long, and what you play at this
+  time of day. It works this out on your device.
+- **New playlists help you.** Type a name or pick a song, and songs that fit appear at once. Below each of your
+  playlists are more that go well with it.
+- **More room on computers.** Wide windows show your playlists on the left, and you can drop songs on them.
+- **Windows and Linux** have the same window buttons as the Mac. Settings moved out of the library: into the
+  menu on a Mac, and to the corner everywhere else.
+- **Songs play to their end at home.** Since 1.0.0 Musyca Home restarted a song twice and gave it up after about
+  12 seconds. If you run a home, please update it.
+- After adding files on Windows and Linux, "Importing 1 of 1" could stay, and no more files could be added until
+  a restart.
+- Linux without a keyring can join a home. Its key is then kept in a file that only you can read.
+- Joining a home keeps your own playlists. A second home could replace them before.
+
 ## 1.1.0
 
 - **Play on a TV.** Settings has a new page that finds TVs in your Wi-Fi, or links any smart TV, console or

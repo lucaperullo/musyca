@@ -4,8 +4,9 @@
 
 const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, protocol, screen, session, shell } = require("electron");
 const { spawn } = require("node:child_process");
-const { createHash } = require("node:crypto");
+const { createHash, randomBytes } = require("node:crypto");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const readline = require("node:readline");
 const { Readable } = require("node:stream");
@@ -265,6 +266,17 @@ const calls = {
   lyrics: (song) => catalog.lyrics({ title: String(song.title), artist: String(song.artist), seconds: Number(song.seconds) || 0 }),
   share: (id) => shell.openExternal("https://music.youtube.com/watch?v=" + encodeURIComponent(id)),
   pair: (code) => home.pair(String(code)),
+  homeLook: () => home.look(),
+  frame(action) {
+    if (action === "close") window?.close();
+    else if (action === "minimise") window?.minimize();
+    else if (window?.isMaximized()) window.unmaximize(); else window?.maximize();
+  },
+  homeJoin(id, code) {
+    memory.device ||= randomBytes(16).toString("hex");
+    keep();
+    return home.join(String(id), { device: memory.device, name: os.hostname().replace(/\.(local|lan|home)$/i, "").replace(/-/g, " ").slice(0, 48), ...(code && { code: String(code).slice(0, 64) }) });
+  },
   forgetHome: () => home.forget(),
   control: (action, params) => home.control(String(action), params),
   homeSongs: () => home.songs(),
@@ -319,7 +331,6 @@ function open() {
     width, height, minWidth: 380, minHeight: 480, backgroundColor: "#230a1c", show: false, title: "Musyca",
     icon: path.join(__dirname, "..", "build", "icon.png"),
     titleBarStyle: "hidden", trafficLightPosition: { x: 19, y: 19 },
-    titleBarOverlay: mac ? undefined : { color: "#00000000", symbolColor: "#ffffff", height: 52 },
     webPreferences: { preload: path.join(__dirname, "preload.cjs"), sandbox: true, contextIsolation: true },
   });
   window.once("ready-to-show", () => {

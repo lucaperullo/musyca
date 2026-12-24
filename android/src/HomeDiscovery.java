@@ -1,6 +1,6 @@
 package io.github.lucaperullo.musyca;
 
-/** Nothing is looked for on the network. The setup code says where the home is. */
+/** Homes are looked for by Nearby alone. */
 final class HomeDiscovery {
     HomeDiscovery(android.content.Context context,HomeRoute route){}
     void stop(){}

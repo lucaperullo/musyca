@@ -40,6 +40,9 @@ export type CoreEvent = {
   code?: string; message?: string; gone?: boolean;
 };
 
+/** A home that announces itself. `open`: a tap is enough, no code. */
+export type NearHome = { id: string; name: string; open: boolean };
+
 export type Bridge = {
   start(): Promise<{ memory: Record<string, unknown>; home: Home | null; platform: string; test: string | null }>;
   remember(key: string, value: unknown): Promise<void>;
@@ -58,6 +61,12 @@ export type Bridge = {
   lyrics(song: { title: string; artist: string; seconds: number }): Promise<{ lrc: string; duration: number } | null>;
   share(id: string): Promise<void>;
   pair(code: string): Promise<Room>;
+  /** The homes in this network, and whether the joined one is among them. */
+  homeLook(): Promise<{ homes: NearHome[]; mine: boolean }>;
+  /** `ask` when the home wants its code first, or when that one was wrong. */
+  homeJoin(id: string, code?: string): Promise<Room | { ask: string }>;
+  /** Windows and Linux: Musyca draws the window's buttons itself. */
+  frame(action: "close" | "minimise" | "zoom"): Promise<void>;
   forgetHome(): Promise<void>;
   control(action: string, params?: Record<string, unknown>): Promise<Room>;
   homeSongs(): Promise<Track[]>;

@@ -1,6 +1,6 @@
 package io.github.lucaperullo.musyca;
 
-/** A home is reached only at the address in its setup code. */
+/** A home is reached at the address it was paired at, or the one where it was found again. */
 final class HomeRoute {
     static final String NAME="";
     static boolean lan(String ip){return false;}

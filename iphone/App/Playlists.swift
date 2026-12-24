@@ -1,36 +1,9 @@
 import Foundation
 import SwiftUI
 
-struct Playlist: Codable, Identifiable, Equatable {
-  var id = UUID()
-  var name: String
-  var detail = ""
-  var tracks: [Track] = []
-  var picks: [String] = []
-
-  var duration: String {
-    let mins = Int(tracks.reduce(0.0) { $0 + $1.seconds } / 60)
-    return mins > 59 ? "\(mins/60)h \(mins%60)m" : "\(mins) min"
-  }
-  var countText: String { tracks.count == 1 ? "1 song" : "\(tracks.count) songs" }
-  var seeds: [Track] { tracks.filter { !picks.contains($0.id) } }
-  mutating func add(_ songs: [Track]) {
-    var ids = Set(tracks.map(\.id))
-    tracks.append(contentsOf: songs.filter { ids.insert($0.id).inserted })
-  }
-}
-
 struct PlaylistChanges: Encodable {
   let changes: [Playlist]
   let deleted: Set<UUID>
-}
-
-private struct Shelf: Codable {
-  var listener = (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "")
-    .lowercased()
-  var lists: [Playlist] = []
-  var dirty: Set<UUID> = []
-  var deleted: Set<UUID> = []
 }
 
 enum PlaylistSheet: Identifiable {
@@ -136,6 +109,24 @@ final class PlaylistStore: ObservableObject {
     return commit(updated)
   }
 
+  /// Before a home is joined that wasn't paired: it has to get every playlist, not replace them.
+  func forNewHome() {
+    guard available else { return }
+    var updated = shelf
+    updated.forNewHome()
+    do {
+      try write(updated)
+      revision += 1
+      shelf = updated
+    } catch { self.error = error.localizedDescription }
+  }
+
+  func homeForgotten() {
+    delayed?.cancel()
+    revision += 1
+    lastIssue = nil
+  }
+
   func delete(_ id: UUID) {
     var updated = shelf
     updated.lists.removeAll { $0.id == id }
@@ -145,7 +136,7 @@ final class PlaylistStore: ObservableObject {
   }
 
   func sync() async {
-    guard available, !syncing else { return }
+    guard available, !syncing, Login.load() != nil else { return }
     syncing = true
     defer { syncing = false }
     do {

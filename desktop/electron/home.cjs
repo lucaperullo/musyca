@@ -3,36 +3,110 @@
 "use strict";
 
 const https = require("node:https");
+const tls = require("node:tls");
 const fs = require("node:fs");
 const path = require("node:path");
-const { X509Certificate } = require("node:crypto");
+const { createHash, X509Certificate } = require("node:crypto");
 const { app, safeStorage } = require("electron");
+const { services } = require("./lan.cjs");
 
 const file = () => path.join(app.getPath("userData"), "home.bin");
 let login;
 
+/** Some Linux desktops have no keyring. There the key is kept in a file that only this user can read. */
+function vault() {
+  if (process.platform === "linux" && !safeStorage.isEncryptionAvailable()) safeStorage.setUsePlainTextEncryption(true);
+  return safeStorage.isEncryptionAvailable();
+}
+
 function read() {
   if (login !== undefined) return login;
+  vault();
   try { login = JSON.parse(safeStorage.decryptString(fs.readFileSync(file()))); } catch { login = null; }
   return login;
+}
+
+/** At home, not somewhere on the internet. */
+function local(host) {
+  const ip = String(host ?? "").split(".").map(Number);
+  return ip.length === 4 && ip.every((part) => Number.isInteger(part) && part >= 0 && part < 256)
+    && (ip[0] === 10 || (ip[0] === 172 && ip[1] > 15 && ip[1] < 32) || (ip[0] === 192 && ip[1] === 168)) ? ip.join(".") : null;
 }
 
 /** A `home1.` setup code, checked as the phone apps check it. */
 function invitation(code) {
   const fault = () => new Error("Check the home setup code.");
   if (!code.startsWith("home1.") || code.length > 8192) throw fault();
-  let parsed;
-  try { parsed = JSON.parse(Buffer.from(code.slice(6), "base64").toString("utf8")); } catch { throw fault(); }
-  const { server, password } = parsed ?? {};
-  const ip = String(server?.host ?? "").split(".").map(Number);
-  const local = ip.length === 4 && ip.every((part) => Number.isInteger(part) && part >= 0 && part < 256)
-    && (ip[0] === 10 || (ip[0] === 172 && ip[1] > 15 && ip[1] < 32) || (ip[0] === 192 && ip[1] === 168));
+  try { return profile(JSON.parse(Buffer.from(code.slice(6), "base64").toString("utf8"))); } catch (error) { throw error instanceof SyntaxError ? fault() : error; }
+}
+function profile(welcome) {
+  const { server, password } = welcome ?? {}, host = local(server?.host);
   const port = Number(server?.port);
-  if (!local || !(port >= 1024 && port <= 65535) || !server.name || server.name.length > 48 || String(password).length < 20)
+  if (!host || !(port >= 1024 && port <= 65535) || !server.name || server.name.length > 48 || String(password).length < 20)
     throw new Error("Use a valid local network profile.");
   const cert = Buffer.from(server.cert, "base64");
   new X509Certificate(cert); // throws when it is not one
-  return { name: server.name, host: ip.join("."), port, cert: server.cert, localOnly: !!server.localOnly, password };
+  return { name: server.name, host, port, cert: server.cert, localOnly: !!server.localOnly, password };
+}
+
+const mark = (cert) => createHash("sha256").update(cert).digest("hex").slice(0, 32);
+
+// ---- Homes in this network. They say so themselves (see announce.py), and which certificate is theirs.
+
+const around = new Map();
+
+async function look(ms = 1_300) {
+  const seen = new Map();
+  await services("_musyca._tcp", ({ text, address, port }) => {
+    if (/^[0-9a-f]{32}$/.test(text.id ?? "") && local(address) && port >= 1024)
+      seen.set(text.id, { id: text.id, name: (text.n || "Home").slice(0, 48), host: address, port, open: text.join === "open" });
+  }, ms);
+  around.clear();
+  for (const [id, it] of seen) around.set(id, it);
+  const account = read(), mine = account && seen.get(mark(Buffer.from(account.cert, "base64")));
+  // The router may have given the home another address since.
+  if (mine && (mine.host !== account.host || mine.port !== account.port)) save({ ...account, host: mine.host, port: mine.port });
+  return { homes: [...seen.values()].filter((it) => it !== mine).map(({ id, name, open }) => ({ id, name, open })), mine: !!mine };
+}
+
+/** The certificate at that address, if it is the announced one. */
+function meet({ host, port, id }) {
+  return new Promise((done, fail) => {
+    const socket = tls.connect({ host, port, rejectUnauthorized: false }), end = (error, value) => { socket.destroy(); if (error) fail(error); else done(value); };
+    socket.setTimeout(6_000, () => end(new Error("The home server did not answer.")));
+    socket.on("error", fail);
+    socket.on("secureConnect", () => {
+      const cert = socket.getPeerCertificate()?.raw;
+      if (cert && mark(cert) === id) end(null, cert.toString("base64")); else end(new Error("This is not the home it claims to be."));
+    });
+  });
+}
+
+/** Joining with a tap: the home gives this computer a key of its own. `{ ask }` when it wants its code first. */
+async function join(id, guest) {
+  const place = around.get(id);
+  if (!place) throw new Error("This home is not in reach any more.");
+  const cert = await meet(place);
+  let welcome;
+  try { welcome = JSON.parse(await ask("join", { body: JSON.stringify(guest), account: { ...place, cert, password: "" } })); } catch (error) {
+    if (error.asks === "code") return { ask: error.message };
+    throw error;
+  }
+  if (welcome?.server?.cert !== cert) throw new Error("This is not the home it claims to be.");
+  return enter({ ...profile(welcome), host: place.host, port: place.port });
+}
+
+function save(account) {
+  if (!vault()) throw new Error("This computer has no place to keep the password safely.");
+  fs.writeFileSync(file(), safeStorage.encryptString(JSON.stringify(account)), { mode: 0o600 });
+  login = account;
+}
+async function enter(account) {
+  const old = read();
+  if (old && old.cert !== account.cert) throw new Error("This computer is paired with another home. Forget it first.");
+  const status = await json("jukebox", { body: JSON.stringify({ action: "status" }), account });
+  save(account);
+  return status;
 }
 
 function ask(path, { body, headers = {}, timeout = 7_000, account = read() } = {}) {
@@ -43,7 +117,7 @@ function ask(path, { body, headers = {}, timeout = 7_000, account = read() } = {
       host: account.host, port: account.port, path: "/" + path, method: "POST", timeout, ca: cert.toString(),
       // The name inside a home certificate is not its address; the exact certificate is what counts.
       checkServerIdentity: (_, peer) => (peer.raw.equals(cert.raw) ? undefined : new Error("This is not the paired server.")),
-      headers: { ...headers, Authorization: "Basic " + Buffer.from(`iphone:${account.password}`).toString("base64") },
+      headers: { ...headers, ...(account.password && { Authorization: "Basic " + Buffer.from(`iphone:${account.password}`).toString("base64") }) },
     }, (answer) => {
       const parts = [];
       let size = 0;
@@ -51,9 +125,9 @@ function ask(path, { body, headers = {}, timeout = 7_000, account = read() } = {
       answer.on("end", () => {
         const data = Buffer.concat(parts);
         if (answer.statusCode === 200) return resolve(data);
-        let message = "Home server unavailable.";
-        try { message = JSON.parse(data).error ?? message; } catch { /* not a message */ }
-        reject(new Error(message));
+        let told = {};
+        try { told = JSON.parse(data) ?? {}; } catch { /* not a message */ }
+        reject(Object.assign(new Error(told.error ?? "Home server unavailable."), { asks: told.ask }));
       });
       answer.on("error", reject);
     });
@@ -67,16 +141,8 @@ const json = async (path, options) => JSON.parse(await ask(path, options));
 
 module.exports = {
   profile: () => { const it = read(); return it && { name: it.name, host: it.host, localOnly: it.localOnly }; },
-  async pair(code) {
-    const account = invitation(code.trim());
-    const old = read();
-    if (old && old.cert !== account.cert) throw new Error("This computer is paired with another home. Forget it first.");
-    const status = await json("jukebox", { body: JSON.stringify({ action: "status" }), account });
-    if (!safeStorage.isEncryptionAvailable()) throw new Error("This computer has no place to keep the password safely.");
-    fs.writeFileSync(file(), safeStorage.encryptString(JSON.stringify(account)), { mode: 0o600 });
-    login = account;
-    return status;
-  },
+  pair: async (code) => enter(invitation(code.trim())),
+  look, join,
   forget() { fs.rmSync(file(), { force: true }); login = null; },
   control: (action, params = {}) =>
     json("jukebox", { body: JSON.stringify({ ...params, action }), timeout: action === "follow" ? 14_000 : 7_000 }),

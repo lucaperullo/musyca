@@ -7,8 +7,8 @@ settings:
     SWIFT_VERSION: "5.0"
     "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: 1.1.0
-    CURRENT_PROJECT_VERSION: 3
+    MARKETING_VERSION: 1.2.0
+    CURRENT_PROJECT_VERSION: 4
 targets:
   Musyca:
     type: application
@@ -41,8 +41,8 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         UIBackgroundModes: [audio]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        NSBonjourServices: [_googlecast._tcp]
-        NSLocalNetworkUsageDescription: Finds TVs to play on, and the music server you pair at home.
+        NSBonjourServices: [_musyca._tcp, _googlecast._tcp]
+        NSLocalNetworkUsageDescription: Finds music servers and TVs on your network.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         UISupportsDocumentBrowser: false

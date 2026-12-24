@@ -208,6 +208,7 @@ extension Player {
       buffering = event.loading == true && event.advert != true
       heardFromTV(loading: event.loading == true)
     }
+    listen()
     if ProcessInfo.processInfo.systemUptime - lastNoted > 10 { noteEpisode() }
     publish()
   }

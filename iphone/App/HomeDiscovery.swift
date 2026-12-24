@@ -1,11 +1,12 @@
 import Foundation
 
-/// A home is reached only at the address in its setup code. Nothing is looked for on the network.
+/// A home is reached at the address it was paired with, or where it announces itself.
 final class HomeRoute: @unchecked Sendable {
   static let name = ""
   static let shared = HomeRoute()
   func address(_ preference: String) -> String { preference }
   func result(_ address: String, connected: Bool) {}
+  func found(_ address: String) {}
 }
 
 @MainActor

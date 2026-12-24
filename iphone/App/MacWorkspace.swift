@@ -1,26 +1,33 @@
 #if targetEnvironment(macCatalyst)
 import SwiftUI
 
-struct MacWorkspace<Content: View>: View {
+struct MacWorkspace<Side: View, Content: View>: View {
   @ObservedObject var library: Library
   @ObservedObject var player: Player
   @Binding var expanded: Bool
   @Binding var showQueue: Bool
+  @ViewBuilder var side: () -> Side
   @ViewBuilder var content: () -> Content
   @Environment(\.accessibilityReduceMotion) private var reduced
 
   var body: some View {
     GeometryReader { area in
       let wide = area.size.width >= 880
+      // Three columns: your music, the page, the queue
+      let roomy = area.size.width >= 1180
+      let column: CGFloat = roomy ? 236 : 0
       let panel = showQueue && wide && library.current != nil
       VStack(spacing: 0) {
         HStack(spacing: 0) {
-          content().frame(maxWidth: .infinity, maxHeight: .infinity)
+          if roomy {
+            side().frame(width: column).padding(.top, PageScroll.clearance).padding(.leading, 14)
+          }
+          content().environment(\.sidebar, roomy).frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.leading, 14).padding(.trailing, panel ? 13 : 14)
           if panel {
             QueuePane(library: library, player: player, visible: true)
               .padding(.horizontal, 16).padding(.top, 5)
-              .frame(width: min(415, max(324, area.size.width * 0.335)))
+              .frame(width: min(415, max(324, (area.size.width - column) * 0.345)))
               .glassEffect(.regular, in: .rect(cornerRadius: 25))
               .padding(.top, PageScroll.clearance).padding(.trailing, 14)
               .transition(.move(edge: .trailing).combined(with: .opacity))

@@ -35,6 +35,9 @@ final class Player: ObservableObject {
   /// The queue was replaced, or a song of it changed. Discover listens.
   var replaced: (() -> Void)?
   var moved: (() -> Void)?
+  /// A song ended or was left after it had been heard
+  var played: ((Play) -> Void)?
+  private var ear = Ear()
   /// The queue ran to its end with nothing to follow
   private var ranOut = false
 
@@ -109,6 +112,7 @@ final class Player: ObservableObject {
       MainActor.assumeIsolated {
         guard let self, !self.isOnline, time.seconds.isFinite else { return }
         self.elapsed = max(0, time.seconds)
+        self.listen()
         if let seconds = self.audio.currentItem?.duration.seconds, seconds.isFinite, seconds > 0,
           self.duration != seconds
         {
@@ -176,7 +180,7 @@ final class Player: ObservableObject {
     }
   }
 
-  func play(_ song: Track, in list: [Track]) {
+  func play(_ song: Track, in list: [Track], from: Double? = nil) {
     var list = list
     if television != nil {
       guard song.video != nil else { return refuseFile() }
@@ -186,7 +190,21 @@ final class Player: ObservableObject {
     replaced?()
     queue = list
     index = list.firstIndex(of: song) ?? 0
-    load()
+    load(from: from)
+  }
+
+  /// A song put here without playing: play starts it at that second.
+  func wait(_ song: Track, in list: [Track], at: Double) {
+    stop()
+    queue = list
+    index = list.firstIndex(of: song) ?? 0
+    isOnline = true
+    begin(song)
+    duration = song.seconds
+    elapsed = at
+    held = at
+    trackChanged?(song, 0)
+    publish()
   }
 
   /// Songs found while the queue was running out. Plays on if it had already ended.
@@ -267,7 +285,17 @@ final class Player: ObservableObject {
     updateOutput()
   }
 
+  func listen() {
+    ear.hear(elapsed, of: duration, playing: playing && !buffering && !advert, time: ProcessInfo.processInfo.systemUptime)
+  }
+
+  private func leaveSong() {
+    if let play = ear.finish(at: Date()) { played?(play) }
+  }
+
   func stop() {
+    leaveSong()
+    ear = Ear()
     noteEpisode()
     if television != nil { tell(session?.pause()) }
     tvEnd?.cancel()
@@ -423,6 +451,10 @@ final class Player: ObservableObject {
   }
 
   private func begin(_ song: Track) {
+    if ear.song?.id != song.id {
+      leaveSong()
+      ear.start(song)
+    }
     current = song
     elapsed = 0
     duration = 0
@@ -522,6 +554,8 @@ final class Player: ObservableObject {
   func finishedSong() {
     if let track=current, duration>40, elapsed>duration*0.8 { DiscoveryTaste.learn(track,.finish) }
     noteEpisode(done: true)
+    listen()
+    leaveSong()
     if sleepMode == .afterSong {
       setSleep(.off)
     } else if let region = practiceLine {
@@ -623,6 +657,7 @@ final class Player: ObservableObject {
       return
     default: break
     }
+    listen()
     #if DEBUG
       PlaybackCheck.event(event, player: self)
     #endif

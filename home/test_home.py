@@ -62,6 +62,46 @@ class LocalHostTest(unittest.TestCase):
                     with self.assertRaises(urllib.error.HTTPError) as failure:
                         call("songs",auth="invalid")
                     self.assertEqual(failure.exception.code,401)
+                    # A tap is enough here: the device gets a key of its own, and loses it when it is removed.
+                    guest=call("join",dict(device="ab"*16,name="Test phone"),auth="")
+                    self.assertEqual(guest["server"]["cert"],invite["server"]["cert"])
+                    self.assertNotEqual(guest["password"],invite["password"])
+                    mine=base64.b64encode(("iphone:"+guest["password"]).encode()).decode()
+                    self.assertTrue(call("songs",auth=mine))
+                    self.assertNotIn(guest["password"],(home.ROOT/"devices.json").read_text())
+                    again=call("join",dict(device="ab"*16,name="Test phone"),auth="")
+                    fresh=base64.b64encode(("iphone:"+again["password"]).encode()).decode()
+                    for old,code in ((mine,401),(fresh,None)):
+                        if code is None:self.assertTrue(call("songs",auth=old));continue
+                        with self.assertRaises(urllib.error.HTTPError) as failure:call("songs",auth=old)
+                        self.assertEqual(failure.exception.code,code)
+                    self.assertIn(b"Test phone",subprocess.check_output([sys.executable,"-B",home.__file__,"devices"]))
+                    subprocess.run([sys.executable,"-B",home.__file__,"remove","test phone"],check=True)
+                    with self.assertRaises(urllib.error.HTTPError) as failure:call("songs",auth=fresh)
+                    self.assertEqual(failure.exception.code,401)
+                    # With a code, a new device has to know it. Without, or once it is off, a tap is enough.
+                    terminal=lambda *words,typed=None:subprocess.run([sys.executable,"-B",home.__file__,*words],input=typed,text=True,capture_output=True)
+                    self.assertTrue(terminal("code",typed="ab1").returncode)
+                    self.assertEqual(terminal("code",typed="Kitchen 42").returncode,0)
+                    self.assertNotIn("itchen",(home.ROOT/"code.json").read_text())
+                    self.assertEqual((home.ROOT/"code.json").stat().st_mode&0o777,0o600)
+                    def knock(code=None):
+                        try:return bool(call("join",dict(device="ef"*16,name="Guest",**({} if code is None else {"code":code})),auth="")["password"])
+                        except urllib.error.HTTPError as no:return no.code,json.load(no).get("ask")
+                    self.assertEqual(knock(),(403,"code"))
+                    self.assertEqual(knock("kitchen43"),(403,"code"))
+                    self.assertTrue(knock("kitchen42") is True)
+                    self.assertEqual([knock("wrong") for _ in range(5)],[(403,"code")]*5)
+                    self.assertEqual(knock("Kitchen 42"),(429,None))
+                    self.assertTrue(call("songs"))
+                    terminal("code",typed="another one")
+                    self.assertTrue(knock("Another One") is True)
+                    terminal("code","--off")
+                    self.assertTrue(knock() is True)
+                    subprocess.run([sys.executable,"-B",home.__file__,"join","closed"],check=True)
+                    for request,code in ((lambda:call("songs",auth=fresh),401),(lambda:call("join",dict(device="ab"*16),auth=""),403)):
+                        with self.assertRaises(urllib.error.HTTPError) as failure:request()
+                        self.assertEqual(failure.exception.code,code)
                     song=call("songs")[0]
                     self.assertNotIn("_path",song)
                     self.assertEqual(song["seconds"],10)
@@ -76,6 +116,11 @@ class LocalHostTest(unittest.TestCase):
                         result=call("jukebox",dict(action="follow",sequence=result["sequence"],playing=True,heartVersion=0))
                     self.assertTrue(result["playing"] and not result["loading"])
                     self.assertTrue(result["cueVersion"]>0)
+                    # Longer than the controller waits for progress: the song must run on untouched.
+                    time.sleep(3.5)
+                    result=call("jukebox",dict(action="status"))
+                    self.assertTrue(result["playing"] and result["position"]>3)
+                    self.assertEqual(http.house.room.reopens,0)
                     self.assertFalse(call("jukebox",dict(action="stop"))["playing"])
                     call("hearts",dict(changes=[dict(id=str(uuid.uuid4()),song=song,liked=True)]))
                     remote=call("jukebox",dict(action="follow",sequence=-1,heartVersion=-1))

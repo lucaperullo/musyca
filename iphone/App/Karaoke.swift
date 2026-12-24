@@ -387,15 +387,16 @@ struct NowPlaying: View {
           }.accessibilityLabel("Play on a TV")
         }
       } else {
+        if library.remoteTrack != nil { PlayHereButton(library: library) }
         Menu {
           ForEach(Output.allCases, id: \.self) { route in
-            Button(route.rawValue) { Task { await library.select(route) } }
+            Button(route.label) { Task { await library.select(route) } }
           }
           Divider()
           tvChoices
         } label: {
           Label(
-            library.remoteTrack != nil ? Output.home.rawValue : Output.phone.rawValue,
+            library.remoteTrack != nil ? Output.house : Output.phone.rawValue,
             systemImage: library.remoteTrack != nil ? "hifispeaker.2.fill" : Output.deviceIcon
           )
           .font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.84)).frame(
@@ -424,14 +425,15 @@ struct NowPlaying: View {
           .keyboardShortcut(.cancelAction)
         Text("Now Playing").font(.headline)
         Spacer()
+        if library.remoteTrack != nil { PlayHereButton(library: library) }
         Menu {
           ForEach(Output.allCases, id: \.self) { route in
-            Button(route.rawValue) { Task { await library.select(route) } }
+            Button(route.label) { Task { await library.select(route) } }
           }
           Divider()
           tvChoices
         } label: {
-          Label(player.television?.name ?? (library.remoteTrack == nil ? "This Mac" : "Home server"),
+          Label(player.television?.name ?? (library.remoteTrack == nil ? "This Mac" : Output.house),
                 systemImage: player.television != nil ? "tv.fill" : library.remoteTrack == nil ? Output.deviceIcon : "hifispeaker.2.fill")
             .font(.subheadline.weight(.medium))
             .padding(.horizontal, 15).frame(height: 37)

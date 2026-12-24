@@ -23,7 +23,8 @@ class Slot:
         self.ready = self.closed = False
         self.cached = True
         self.birth = time.monotonic()
-        self.frames = 0
+        self.frames = 0  # What the controller has seen
+        self.played = 0  # What this player has reported
         self.gain = self.position = 0
         self.lock = threading.RLock()
 
@@ -101,5 +102,5 @@ class Slot:
                         self.notify(state="error",code="device")
                     return
                 self.position = min(self.item["seconds"],offset+time.monotonic()-start)
-                self.frames += 1
-                self.notify(position=self.position*1000,frames=self.frames)
+                self.played += 1
+                self.notify(position=self.position*1000,frames=self.played)

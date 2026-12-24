@@ -11,7 +11,7 @@
 .parts .switch button { height: 34px; font-weight: 600; }
 .parts > .buttons { display: flex; gap: 10px; right: max(4vw, calc(50vw - 590px)); top: 40px; z-index: 32; }
 .parts > .titlebar { top: 36px; }
-.parts > .titlebar .name { visibility: hidden; }
+.parts > .titlebar :is(.name, .lights, .gear) { visibility: hidden; }
 .parts > .words { left: max(4vw, calc(50vw - 590px)); top: 122px; bottom: 164px; width: min(50vw, 640px); }
 .parts > .words > .lyrics { position: absolute; inset: 0 26px 12px; }
 .parts > .next { right: max(4vw, calc(50vw - 590px)); top: 122px; bottom: 164px; width: 372px; }

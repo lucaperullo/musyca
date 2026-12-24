@@ -35,12 +35,14 @@ final class Alerts extends FrameLayout {
         if(bubble!=null){bubble.animate().cancel();removeView(bubble);}
         LinearLayout b=a.box(true);bubble=b;
         boolean trouble=icon==R.drawable.ic_triangle_alert;
-        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,a.dp(trouble&&!detail.isEmpty()?84:66),Gravity.TOP);
+        // What explains itself may need two lines.
+        boolean longer=(trouble||run!=null)&&!detail.isEmpty();
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,longer?-2:a.dp(66),Gravity.TOP);
         int inset=a.settingsPanel!=null?a.settingsPanel.margin+10:Math.max(38,a.top+10);
         if(a.settingsPanel!=null)a.settingsPanel.banner(true);
         lp.setMargins(a.dp(16),a.dp(inset),a.dp(16),0);addView(b,lp);
         b.setBackground(UI.shape(material==null?0xf3313135:0x8c101016,a.dp(30),0x38ffffff));
-        a.pad(b,12,0);
+        a.pad(b,12,longer?10:0);if(longer)b.setMinimumHeight(a.dp(66));
         if(song!=null)a.add(b,a.cover(song,12),42,42);
         else{
             ImageView badge=a.add(b,a.icon(icon,UI.WHITE,10),40,40);
@@ -49,10 +51,11 @@ final class Alerts extends FrameLayout {
         a.gap(b,11);
         LinearLayout lines=a.add(b,a.box(false),0,-2);
         TextView t=a.add(lines,a.text(title,15,UI.WHITE,620),-1,-2);t.setMaxLines(detail.isEmpty()?2:1);
-        if(!detail.isEmpty()){TextView more=a.add(lines,a.text(detail,13,0xc0ffffff,420),-1,trouble?-2:20);if(trouble){more.setSingleLine(false);more.setMaxLines(2);}}
+        if(!detail.isEmpty()){TextView more=a.add(lines,a.text(detail,13,0xc0ffffff,420),-1,longer?-2:20);if(longer){more.setSingleLine(false);more.setMaxLines(2);}}
         if(run==null)a.add(b,a.button("Dismiss",R.drawable.ic_x,0xaaffffff,10,this::hide),36,38);
         else{
-            TextView next=a.add(b,a.tap(a.label(action,14,UI.WHITE),()->{hide();run.run();}),70,36,6,0,0,0);
+            TextView next=a.add(b,a.tap(a.label(action,14,UI.WHITE),()->{hide();run.run();}),-2,36,6,0,0,0);
+            next.setMinWidth(a.dp(70));next.setPadding(a.dp(12),0,a.dp(12),0);
             next.setBackground(UI.shape(0x24ffffff,a.dp(20),0x1affffff));
         }
         b.setOnTouchListener((v,e)->{

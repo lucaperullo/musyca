@@ -122,8 +122,7 @@ final class DiscoveryTaste {
                         ||recentArtists.contains(artist)||titles.contains(signature(s))||wide&&!fresh)continue;
                 Candidate c=candidates.computeIfAbsent(s.key,id->new Candidate());
                 if(!c.votes.add(source.key))continue;
-                double score=2.2*probability(features(s,source,fresh))+1.3/(1+.12*i)+(fresh?.15:0)
-                    +(source.key.equals(focus)?1.45:0)-(recent.contains(s.key)?1.6:0)-(previous.contains(s)?1:0);
+                double score=score(s,source,i,fresh)-(previous.contains(s)?1:0);
                 if(score>c.score){s.seed=source;s.fresh=fresh;c.score=score;c.item=s;}
             }
         }
@@ -143,6 +142,33 @@ final class DiscoveryTaste {
             candidates.values().removeIf(c->Catalog.clean(c.item.artist).equals(name));
         }
         return picks;
+    }
+    private double score(Song s,Song source,int place,boolean fresh){
+        return 2.2*probability(features(s,source,fresh))+1.3/(1+.12*place)+(fresh?.15:0)
+            +(source.key.equals(focus)?1.45:0)-(recent.contains(s.key)?1.6:0);
+    }
+    /** Every song of these stations, the best first. Unlike `rank`, songs the listener knows stay in. */
+    List<Song> ordered(List<Song> sources,List<List<Song>> stations,List<Song> known,Set<String> hidden){
+        Set<String> familiar=new HashSet<>();for(Song s:known)familiar.add(Catalog.clean(s.artist));
+        Map<String,Candidate> candidates=new LinkedHashMap<>();
+        for(int j=0;j<sources.size();j++){
+            Song source=sources.get(j);
+            List<Song> station=stations.get(j);if(station==null)continue;
+            for(int i=0;i<station.size();i++){
+                Song s=station.get(i);
+                if(s.seconds<40||s.seconds>1200||s.title.isEmpty()||s.artist.isEmpty()||hidden.contains(s.key))continue;
+                Candidate c=candidates.computeIfAbsent(s.key,id->new Candidate());
+                if(!c.votes.add(source.key))continue;
+                boolean fresh=!familiar.contains(Catalog.clean(s.artist));
+                double score=score(s,source,i,fresh);
+                if(score>c.score){s.seed=source;s.fresh=fresh;c.score=score;c.item=s;}
+            }
+        }
+        List<Candidate> all=new ArrayList<>(candidates.values());
+        all.sort(Comparator.comparingDouble((Candidate c)->c.score+Math.log(c.votes.size())*.54).reversed());
+        List<Song> out=new ArrayList<>();Set<String> titles=new HashSet<>();
+        for(Candidate c:all)if(titles.add(signature(c.item)))out.add(c.item);
+        return out;
     }
     static String signature(Song s){return Catalog.clean(s.title)+"|"+Catalog.clean(s.artist);}
 }

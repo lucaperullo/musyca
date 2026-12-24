@@ -31,7 +31,11 @@ final class HeartSync {
             JSONArray saved=new JSONArray(store.prefs.getString("heartOutbox","[]"));
             for(int i=0;i<saved.length();i++)outbox.add(saved.getJSONObject(i));
         }catch(JSONException bad){throw new IllegalStateException("Cannot load pending favourites",bad);}
+        // A new home hasn't had any of them yet.
+        store.firstPaired=this::unsynced;
     }
+    /** As never synced: the next home gets all of them */
+    void unsynced(){version=-1;aliases=new JSONObject();outbox.clear();busy=false;persist();}
     void close(){closed=true;sender.shutdownNow();}
     void persist(){
         store.prefs.edit().putString("hearts",Song.array(store.hearts).toString())
@@ -54,14 +58,16 @@ final class HeartSync {
         List<JSONObject> edits=new ArrayList<>(outbox);
         JSONObject request=Store.obj("changes",new JSONArray(edits));
         if(version<0)Store.put(request,"imports",Song.array(store.hearts));
+        int era=store.era;
         sender.execute(()->{
             try{
                 JSONObject answer=new JSONObject(store.home("hearts",request,null));
                 owner.handler.post(()->{
+                    if(era!=store.era)return;
                     busy=false;
                     if(!closed&&accept(answer,edits))flush();
                 });
-            }catch(Exception e){owner.handler.post(()->busy=false);}
+            }catch(Exception e){owner.handler.post(()->{if(era==store.era)busy=false;});}
         });
     }
     void observe(JSONObject room){

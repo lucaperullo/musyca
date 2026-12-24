@@ -66,6 +66,15 @@ struct Login: Codable {
     kSecAttrAccount as String: "iphone",
   ]
 
+  static func forget() {
+    try? FileManager.default.removeItem(at: URL.documentsDirectory.appendingPathComponent("Pairing.json"))
+    #if targetEnvironment(macCatalyst)
+    try? FileManager.default.removeItem(at: file)
+    #else
+    SecItemDelete(key as CFDictionary)
+    #endif
+  }
+
   static func load() -> Login? {
     #if targetEnvironment(macCatalyst)
     return (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Login.self, from: $0) }
@@ -119,6 +128,9 @@ final class HomeAPI: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
   private var pin: Data? {
     account?.server?.cert
   }
+  /// The id the paired home announces itself with
+  var pinnedID: String? { pin.map(NearbyHome.ident) }
+  @discardableResult
   static func pair(_ login: Login) async throws -> Status {
     let probe = HomeAPI(candidate: login)
     defer { probe.session.invalidateAndCancel() }

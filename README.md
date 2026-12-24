@@ -15,8 +15,10 @@ Free and open source, for Mac, Windows, Linux, iPhone and Android.</p>
 - **On your TV.** Send the video to a smart TV in the same Wi-Fi. It plays in the TV's own YouTube app, and
   Musyca is the remote control.
 - **Podcasts, if you want them.** Turn them on in Settings, and Search finds shows and episodes too.
-- **A shared queue at home, if you want one.** Run [Musyca Home](home/README.md) on a computer and everyone
-  picks the next song.
+- **Playlists that make themselves.** From what you love and play, worked out on your device. A new playlist of
+  your own gets songs that fit from its first letter on.
+- **A shared queue at home, if you want one.** Run [Musyca Home](home/README.md) on a computer. Everyone in the
+  Wi-Fi joins with one tap, or with a code you choose, picks the next song, and takes the music along.
 - **Real glass.** On Windows and Linux every pane is
   [simple-liquid-glass](https://github.com/lucaperullo/simple-liquid-glass). On Mac and iPhone it is Apple's own.
 

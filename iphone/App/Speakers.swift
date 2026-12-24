@@ -57,12 +57,12 @@ struct SpeakerCard: View {
         HStack(spacing: 12) {
           Image(systemName: "waveform").font(.title2).foregroundStyle(.mint)
           VStack(alignment: .leading, spacing: 3) {
-            Text(room.current(library)?.title ?? "Home speakers").font(
+            Text(room.current(library)?.title ?? Output.houseSpeakers).font(
               .subheadline.weight(.semibold))
             Text(
               room.current(library) == nil
                 ? "Shared queue · Add songs"
-                : "Home · "
+                : "\(Output.house) · "
                   + (room.snapshot?.loading == true
                     ? "Loading" : (room.snapshot?.playing == true ? "Playing" : "Paused"))
                   + " · \(room.snapshot?.queue?.count ?? 0) in queue"

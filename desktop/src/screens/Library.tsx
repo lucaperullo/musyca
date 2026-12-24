@@ -1,12 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { app, useApp } from "../app";
 import { Icon } from "../icons";
-import { countText, length, matches, type Playlist, type Track } from "../model";
+import { suggest, type Mix } from "../mixes";
+import { countText, length, matches, shuffled, type Playlist, type Track } from "../model";
 import { Button, contextMenu, Cover, Empty, GlassIcon, MenuButton, PlayActions, Row, SearchBox, songActions, Spinner, Title, Wash, type Item } from "../parts";
 
 const start = (song: Track, songs: Track[]) => void app.play(song, songs);
 
-function PlaylistCover({ list, size, radius = 13 }: { list: Playlist; size: number; radius?: number }) {
+export function PlaylistCover({ list, size, radius = 13 }: { list: { tracks: Track[] }; size: number; radius?: number }) {
   const [first] = list.tracks;
   return (
     <span className="mosaic" style={{ width: size, height: size, borderRadius: radius }}>
@@ -15,44 +16,68 @@ function PlaylistCover({ list, size, radius = 13 }: { list: Playlist; size: numb
     </span>
   );
 }
-const playlistMenu = (list: Playlist) => (): Item[] => [
+export const playlistMenu = (list: Playlist) => (): Item[] => [
   { label: "Add songs", icon: "add", run: () => app.open({ kind: "add", id: list.id }) },
   { label: "Edit playlist", icon: "edit", run: () => app.open({ kind: "edit", id: list.id }) }, "line",
   { label: "Delete playlist", icon: "bin", danger: true, run: () => app.open({ kind: "ask", title: "Delete this playlist? Your music files will stay in the library.", action: "Delete playlist", run: () => app.deletePlaylist(list.id) }) },
 ];
 
+/** The song whose picture stands for a mix. No two mixes wear the same one. */
+function face(mix: Mix): Track {
+  const worn = new Set<string>(), picture = (song: Track) => song.video?.art ?? song.key;
+  for (const one of app.mixes) {
+    const song = one.tracks.find((it) => !worn.has(picture(it))) ?? one.tracks[0];
+    if (one.id === mix.id) return song;
+    worn.add(picture(song));
+  }
+  return mix.tracks[0];
+}
+/** A mix looks like one large record, with its name on it. */
+export function MixCover({ mix, size }: { mix: Mix; size: number }) {
+  return <span className="mix-cover" style={{ width: size, height: size }}><Cover track={face(mix)} radius={0} large={size > 160} /><i /><b>{mix.name}</b></span>;
+}
+export const mixMenu = (mix: Mix) => (): Item[] => [
+  { label: "Play", icon: "play", run: () => start(mix.tracks[0], mix.tracks) },
+  { label: "Keep as a playlist", icon: "addFilled", run: () => app.keepMix(mix) },
+  changing(mix) && { label: "New songs", icon: "refresh", disabled: !!app.mixing, run: () => void app.mixAgain(mix) },
+];
+/** Two of them only gather what you play anyway. */
+const changing = (mix: Mix) => mix.id !== "repeat" && mix.id !== "back";
+
 /** What the home server is playing. */
 function HomeCard() {
-  const { room, home, shared, current, roomBusy } = useApp(), count = room?.queue?.length ?? 0;
+  const { room, home, followed, roomBusy } = useApp(), count = room?.queue?.length ?? 0;
   return (
     <div className="home-card">
       <i><Icon name="wave" size={21} /></i>
       <span className="names">
-        <b>{shared ? current!.title : home!.name}</b>
+        <b>{followed?.title ?? home!.name}</b>
         <small>{count ? `${home!.name} · ${room!.loading ? "Loading" : room!.playing ? "Playing" : "Paused"} · ${count} in queue` : "Shared queue · Add songs"}</small>
       </span>
       {count > 0 && <Button disabled={roomBusy} aria-label={room!.playing ? "Pause at home" : "Play at home"} onClick={() => void app.control(room!.playing ? "stop" : "start")}><Icon name={room!.playing ? "pause" : "play"} size={15} /></Button>}
-      <Button aria-label="Home server settings" onClick={() => app.open({ kind: "settings" })}><Icon name="sliders" size={16} /></Button>
+      <Button aria-label="Home server settings" onClick={() => app.open({ kind: "settings", at: "home" })}><Icon name="sliders" size={16} /></Button>
     </div>
   );
 }
 
 function Output() {
-  const { online, useHome, home, route, device } = useApp();
-  const label = useHome ? home!.name : home && !online ? `This ${device} · ${home.name} is away` : `This ${device}`;
-  return (
+  const { online, atHome, home, homes, joining, route, device, shared, fetching } = useApp();
+  const label = atHome ? home!.name : home && !online ? `This ${device} · ${home.name} is away` : `This ${device}`;
+  return <div className="output-line">
     <MenuButton className="output" aria-label="Where music plays" items={() => home ? [
       { label: "Automatic", checked: route === "automatic", run: () => app.select("automatic") },
       { label: home.name, checked: route === "home", run: () => app.select("home") },
       { label: `This ${device}`, checked: route === "here", run: () => app.select("here") },
-    ] : [{ label: `This ${device}`, checked: true }, "line", { label: "Pair a home server…", icon: "speakers", run: () => app.open({ kind: "settings" }) }]}>
+    ] : [{ label: `This ${device}`, checked: true }, "line", { label: "Home server…", icon: "speakers", run: () => app.open({ kind: "settings", at: "home" }) }]}>
       <i className={online || !home ? "on" : ""} />{label}<Icon name="down" size={12} weight={3} />
     </MenuButton>
-  );
+    {shared && <Button className="pill slim" disabled={fetching} onClick={() => app.select("here")}>{fetching ? "Fetching…" : "Play here"}</Button>}
+    {!home && homes.map((it) => <Button key={it.id} className="pill slim join-home" disabled={!!joining} onClick={() => void app.join(it)}><Icon name="speakers" size={13} />{joining === it.id ? "Joining…" : `Join ${it.name}`}</Button>)}
+  </div>;
 }
 
 function Songs() {
-  const { tracks, playlists, busy, online, home, device } = useApp();
+  const { tracks, playlists, mixes, busy, online, home, device } = useApp();
   const [filter, setFilter] = useState<"all" | "saved" | "home">("all"), [query, setQuery] = useState<string | null>(null);
   const list = tracks.filter((it) => matches(it, query ?? "") && (filter === "all" || (filter === "saved" ? it.saved : it.remote)));
   const menu = (song: Track) => (): Item[] => [
@@ -62,14 +87,17 @@ function Songs() {
   ];
   return <>
     <Title actions={<>
-      <GlassIcon icon="addPlaylist" label="New playlist" onClick={() => app.open({ kind: "new", songs: [] })} />
-      <GlassIcon icon="settings" label="Settings" onClick={() => app.open({ kind: "settings" })} />
+      <GlassIcon className="new-list" icon="addPlaylist" label="New playlist" onClick={() => app.open({ kind: "new", songs: [] })} />
       <GlassIcon icon="add" glyph={22} label="Add Music" selected disabled={!!busy} onClick={() => void app.import()} />
     </>}>Library</Title>
     <Output />
     {online && <HomeCard />}
     {busy && <p className="busy"><Spinner label={busy} /></p>}
-    {query === null && playlists.length > 0 && <section className="shelf">
+    {query === null && mixes.length > 0 && <section className="shelf">
+      <div className="heading"><h2>Made for you</h2></div>
+      <div className="strip mixes">{mixes.map((mix) => <Button key={mix.id} className="card" onClick={() => app.go("library", { kind: "mix", id: mix.id })} onContextMenu={contextMenu(mixMenu(mix))}><MixCover mix={mix} size={176} /><small>{mix.why}</small></Button>)}</div>
+    </section>}
+    {query === null && playlists.length > 0 && <section className="shelf own">
       <div className="heading">
         <Button className="more-of" onClick={() => app.go("library", { kind: "playlists" })}>Playlists<Icon name="forward" size={14} weight={3} /></Button>
         <Button className="text" aria-label="New playlist" onClick={() => app.open({ kind: "new", songs: [] })}><Icon name="add" size={13} weight={2.8} />New</Button>
@@ -140,15 +168,50 @@ function PlaylistPage({ list }: { list: Playlist }) {
     <div className="rows">{items.map((song) => <Row key={song.key} song={song} onPlay={() => start(song, items)} trailing={list.picks.includes(song.key) && <span className="pick" title="Discovery"><Icon name="sparkles" size={13} /></span>}
       menu={() => [...songActions(song), "line", { label: "Remove from Playlist", icon: "minus", danger: true, run: () => remove(song) }]} />)}</div>
     <Button className="text wide" onClick={() => app.open({ kind: "add", id: list.id })}><Icon name="addFilled" size={18} />Add songs</Button>
+    <GoesWell list={list} />
+  </>;
+}
+
+/** Five songs that fit an own playlist, from the stations of three of its songs. */
+function GoesWell({ list }: { list: Playlist }) {
+  const [found, setFound] = useState<Track[]>([]), [busy, setBusy] = useState(false), [round, setRound] = useState(0), { hidden } = useApp();
+  useEffect(() => {
+    if (!list.tracks.length) return;
+    let current = true;
+    setBusy(true);
+    suggest(list.tracks, "", app.known, app.catalogue, shuffled(list.tracks).slice(0, 3), 20).catch(() => []).then((songs) => { if (current) { setFound(shuffled(songs)); setBusy(false); } });
+    return () => { current = false; };
+  }, [list.id, round]);
+  const keys = new Set(list.tracks.map((it) => it.key)), songs = found.filter((it) => !keys.has(it.key) && !hidden.has(it.key)).slice(0, 5);
+  if (!songs.length) return null;
+  return <section className="goes-well">
+    <div className="heading"><h2>Goes well with this</h2><Button className="text" disabled={busy} onClick={() => setRound(round + 1)}><Icon name="refresh" size={14} weight={2.4} />Others</Button></div>
+    <div className="rows">{songs.map((song) => <Row key={song.key} song={song} onPlay={() => void app.play(song, songs, false)} trailing={<Button className="icon pink" aria-label={`Add ${song.title}`} title="Add to this playlist" onClick={() => app.addTo(list.id, [song])}><Icon name="addFilled" size={21} /></Button>} menu={() => songActions(song)} />)}</div>
+  </section>;
+}
+
+function MixPage({ mix }: { mix: Mix }) {
+  const { mixing } = useApp(), items = app.resolved(mix.tracks), busy = mixing === mix.id || mixing === "all";
+  return <>
+    <div className="heading"><Back>Library</Back></div>
+    <div className="mix-head">
+      <MixCover mix={mix} size={214} />
+      <div><small>Made for you</small><h1>{mix.name}</h1><p>{mix.why}</p><small>{countText(items.length)} · {length(items)}</small>
+        <PlayActions songs={items} start={start} />
+        <span className="tools"><Button className="text" onClick={() => app.keepMix(mix)}><Icon name="addFilled" size={16} />Keep</Button>
+          {changing(mix) && <Button className="text" disabled={busy} onClick={() => void app.mixAgain(mix)}>{busy ? <Spinner label="Finding songs…" /> : <><Icon name="refresh" size={14} weight={2.4} />New songs</>}</Button>}</span></div>
+    </div>
+    <div className="rows">{items.map((song) => <Row key={song.key} song={song} onPlay={() => start(song, items)} menu={() => [...songActions(song), "line", { label: "Not for me", icon: "less", run: () => app.hide(song) }]} />)}</div>
   </>;
 }
 
 export function Library() {
-  const { place, tracks, current } = useApp(), list = place.kind === "playlist" ? app.playlist(place.id) : undefined;
+  const { place, tracks, current, hidden } = useApp(), list = place.kind === "playlist" ? app.playlist(place.id) : undefined, made = place.kind === "mix" ? app.mix(place.id) : undefined;
+  const mix = made && { ...made, tracks: made.tracks.filter((it) => !hidden.has(it.key)) };
   return (
-    <div className="page" key={place.kind + (list?.id ?? "")}>
-      <Wash track={list ? list.tracks[0] : current ?? tracks[0]} />
-      <div className="scroll">{list ? <PlaylistPage list={list} /> : place.kind === "playlists" ? <Playlists /> : <Songs />}</div>
+    <div className="page" key={place.kind + (list?.id ?? mix?.id ?? "")}>
+      <Wash track={list ? list.tracks[0] : mix ? face(mix) : current ?? tracks[0]} />
+      <div className="scroll">{list ? <PlaylistPage list={list} /> : mix?.tracks.length ? <MixPage mix={mix} /> : place.kind === "playlists" ? <Playlists /> : <Songs />}</div>
     </div>
   );
 }

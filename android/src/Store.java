@@ -16,7 +16,7 @@ import javax.net.ssl.*;
 import javax.crypto.*;
 import javax.crypto.spec.GCMParameterSpec;
 
-class Song {
+class Song implements Mixes.Tune {
     Song seed;
     boolean fresh;
     String key,title,artist,ext,art="",video="",remote="",length="",reason="";
@@ -34,6 +34,10 @@ class Song {
           (online()&&(!video.matches("[A-Za-z0-9_-]{11}")||!key.equals("yt-"+video))))throw new IllegalArgumentException("Invalid song");
     }
     boolean online(){return !video.isEmpty();}
+    public String key(){return key;}
+    public String artist(){return artist;}
+    public String title(){return title;}
+    public double seconds(){return seconds;}
     /** Something Discover can learn from */
     boolean music(){return online()&&!podcast;}
     JSONObject json(){
@@ -67,6 +71,21 @@ class Mix {
 }
 class Store {
     static final ExecutorService io=Executors.newFixedThreadPool(4), serial=Executors.newSingleThreadExecutor();
+    /** Only for writing down what was played, so that no download holds it up */
+    private static final ExecutorService notes=Executors.newSingleThreadExecutor();
+    /** One song that was heard. It carries the song itself only when the library doesn't have it. */
+    static final class Played{
+        final String key;final long at;final boolean done;final Song song;
+        Played(String key,long at,boolean done,Song song){this.key=key;this.at=at;this.done=done;this.song=song;}
+    }
+    /** A playlist made for the listener; `detail` says why */
+    static final class Made extends Mix{
+        long made;
+        Made(String id,String name,String why,long made,List<Song> list){super(name);this.id=id;detail=why;this.made=made;songs.addAll(list);}
+    }
+    final List<Played> plays=new ArrayList<>();
+    final List<Made> made=new ArrayList<>();
+    private final SharedPreferences history;
     final Context ctx;
     final SharedPreferences prefs;
     final List<Song> files=new ArrayList<>(), hearts=new ArrayList<>(), recent=new ArrayList<>();
@@ -81,7 +100,7 @@ class Store {
     static JSONObject obj(Object... a){JSONObject o=new JSONObject();for(int i=0;i<a.length;i+=2)put(o,(String)a[i],a[i+1]);return o;}
     static void put(JSONObject o,String k,Object v){try{o.put(k,v);}catch(Exception e){throw new IllegalArgumentException(e);}}
     Store(Context c){
-        ctx=c;prefs=c.getSharedPreferences(PREFS,0);
+        ctx=c;prefs=c.getSharedPreferences(PREFS,0);history=c.getSharedPreferences("plays",0);
         host=prefs.getString("host",HomeRoute.NAME);
         listener=prefs.getString("listener",(UUID.randomUUID().toString()+UUID.randomUUID()).replace("-",""));
         prefs.edit().putString("listener",listener).apply();
@@ -92,6 +111,59 @@ class Store {
             mixes.addAll(Mix.read(new JSONArray(prefs.getString("lists","[]"))));
             for(String k:new String[]{"dirty","deleted","hidden"})(k.equals("dirty")?dirty:k.equals("deleted")?deleted:hidden).addAll(prefs.getStringSet(k,Collections.emptySet()));
         }catch(Exception e){throw new IllegalStateException("Music storage error",e);}
+        readPlays();readMade();
+    }
+    private void readPlays(){
+        String saved=history.getString("list",null);
+        if(saved==null){
+            // The first start with a history: what was played lately counts, an hour apart.
+            long now=System.currentTimeMillis()/1000;
+            for(Song s:recent)if(!s.podcast)plays.add(new Played(s.key,now-3600L*(plays.size()+1),true,s));
+            savePlays();return;
+        }
+        try{
+            JSONArray all=new JSONArray(saved);
+            for(int i=0;i<all.length();i++){
+                JSONObject o=all.getJSONObject(i),song=o.optJSONObject("song");
+                plays.add(new Played(o.getString("key"),o.getLong("at"),o.optBoolean("done"),song==null?null:new Song(song)));
+            }
+        }catch(Exception damaged){android.util.Log.w("Plays","Listening history couldn’t be read");}
+    }
+    /** A song ended or was left after `heard` of `length` milliseconds */
+    void played(Song s,long heard,long length){
+        if(s.podcast||!Mixes.counts(heard,length))return;
+        plays.add(0,new Played(s.key,System.currentTimeMillis()/1000,Mixes.done(heard,length),s));
+        while(plays.size()>Mixes.KEPT)plays.remove(plays.size()-1);
+        savePlays();
+    }
+    void forgetPlays(){plays.clear();savePlays();}
+    private void savePlays(){
+        List<Played> all=new ArrayList<>(plays);Set<String> library=new HashSet<>();for(Song s:files)library.add(s.key);
+        notes.execute(()->{
+            JSONArray a=new JSONArray();
+            for(Played p:all){
+                JSONObject o=obj("key",p.key,"at",p.at,"done",p.done);
+                if(p.song!=null&&!library.contains(p.key))put(o,"song",p.song.json());
+                a.put(o);
+            }
+            history.edit().putString("list",a.toString()).apply();
+        });
+    }
+    /** A song of the library by its key */
+    Song song(String key){for(Song s:files)if(s.key.equals(key))return s;return null;}
+    private void readMade(){
+        try{
+            JSONArray all=new JSONArray(prefs.getString("mixes","[]"));
+            for(int i=0;i<all.length();i++){
+                JSONObject o=all.getJSONObject(i);
+                made.add(new Made(o.getString("id"),o.getString("name"),o.optString("why"),o.optLong("made"),Song.read(o.getJSONArray("tracks"))));
+            }
+        }catch(Exception damaged){made.clear();}
+    }
+    void saveMade(){
+        JSONArray a=new JSONArray();
+        for(Made m:made)a.put(obj("id",m.id,"name",m.name,"why",m.detail,"made",m.made,"tracks",Song.array(m.songs)));
+        prefs.edit().putString("mixes",a.toString()).apply();
     }
     void save(){
         JSONArray a=new JSONArray();for(Mix m:mixes)a.put(m.json());
@@ -103,6 +175,33 @@ class Store {
         if(remove){mixes.remove(m);deleted.add(m.id);dirty.remove(m.id);}
         else{if(!mixes.contains(m))mixes.add(0,m);dirty.add(m.id);deleted.remove(m.id);}
         version++;save();
+    }
+    /** Made once for this install: how a home knows this device again */
+    String device(){
+        String id=prefs.getString("device",null);
+        if(id==null){byte[] random=new byte[16];new SecureRandom().nextBytes(random);id=hex(random);prefs.edit().putString("device",id).apply();}
+        return id;
+    }
+    /** The id of the paired home's certificate, as it announces it */
+    String pinnedId(){
+        try{pinned();return Join.mark(leaf.getEncoded());}catch(Exception e){return "";}
+    }
+    /** The paired home was found at another address */
+    synchronized void moved(String addr,int port){
+        if(!custom()||!privateIP(addr))return;
+        host=addr;prefs.edit().putString("host",addr).putInt("homePort",port).apply();
+    }
+    /** Counts the homes left behind, so that a late answer from one changes nothing */
+    volatile int era;
+    /** Address, key and certificate go. Songs that are only there leave the library; what is saved here stays. */
+    synchronized void forgetHome(){
+        era++;
+        files.removeIf(s->!s.online()&&!s.remote.isEmpty()&&!file(s).exists());
+        for(Song s:files)s.remote="";
+        host=HomeRoute.NAME;tls=null;leaf=null;online=syncing=false;
+        prefs.edit().remove("auth").remove("iv").remove("homeCertificate").remove("homePort").remove("homeName")
+            .remove("localHostOnly").remove("host").apply();
+        save();
     }
     File tripFile(Song s){return new File(ctx.getFilesDir(),s.key+".trip.m4a");}
     File file(Song s){
@@ -130,7 +229,10 @@ class Store {
         int a=Integer.parseInt(parts[0]),b=Integer.parseInt(parts[1]);
         return a==10||a==192&&b==168||a==172&&b>=16&&b<=31;
     }
+    /** Told when this device gets a home while it had none */
+    Runnable firstPaired;
     synchronized void pair(String addr,String password)throws Exception{
+        boolean first=!paired();
         SharedPreferences.Editor change=prefs.edit();
         if(password.startsWith("home1.")){
             if(password.length()>8192)throw new IOException("Invalid setup code");
@@ -153,6 +255,11 @@ class Store {
             change.putString("auth",Base64.encodeToString(data,2)).putString("iv",Base64.encodeToString(cipher.getIV(),2));
         }
         host=addr;change.putString("host",host).apply();
+        if(first&&paired()){
+            List<String> own=new ArrayList<>();for(Mix m:mixes)own.add(m.id);
+            Join.bring(dirty,deleted,own);version++;save();
+            if(firstPaired!=null)firstPaired.run();
+        }
     }
     static String text(InputStream in)throws IOException{
         try(InputStream src=in;ByteArrayOutputStream b=new ByteArrayOutputStream()){

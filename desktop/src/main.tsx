@@ -77,7 +77,7 @@ function Window() {
       {stage !== "playing" && <div className="behind" inert={stage !== "done"}>
         <Wash track={current} immersive window /><TopBar /><Suspense><Workspace /></Suspense><NoticeLayer /><MenuLayer />
       </div>}
-      {stage !== "done" && <Opening first={first} built={() => setStage("loading")} done={() => { setStage("done"); if (first) app.change("openedBefore", true); }} />}
+      {stage !== "done" && <Opening first={first} built={() => setStage("loading")} done={() => { setStage("done"); app.settle(); if (first) app.change("openedBefore", true); }} />}
       {stage === "done" && replaying && <Opening first built={() => {}} done={() => app.replay(false)} />}
     </div>
   );

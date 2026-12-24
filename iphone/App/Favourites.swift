@@ -5,22 +5,9 @@ struct HeartState: Decodable {
   let hearts: [Track]
   var heartAliases: [String:String]? = nil
 }
-struct HeartEdit: Codable {
-  let id: UUID
-  let song: Track
-  let liked: Bool
-}
 struct HeartUpdate: Encodable {
   let imports: [Track]
   let changes: [HeartEdit]
-}
-
-// Keep the optimistic state and its unsent edits in the same atomic file.
-private struct SavedHearts: Codable {
-  var songs: [Track] = []
-  var version: Int64 = -1
-  var aliases: [String:String]?
-  var pending: [HeartEdit] = []
 }
 
 @MainActor
@@ -95,6 +82,13 @@ final class Favourites: ObservableObject {
       let songs = value.hearts
     else { return }
     try accept(HeartState(heartVersion: version, hearts: songs, heartAliases: value.heartAliases), ack: [])
+  }
+
+  /// Everything here is sent again to whichever home comes next.
+  func neverSynced() {
+    var next = state
+    next.neverSynced()
+    try? store(next)
   }
 
   func flush(_ library: Library) async {

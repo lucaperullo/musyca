@@ -29,12 +29,20 @@ struct GlassIcon: View {
 struct TitleRow<Actions: View>: View {
   let title: String
   @ViewBuilder var actions: () -> Actions
+  #if !targetEnvironment(macCatalyst)  // On a Mac, Settings is in the app menu.
+  @Environment(\.settingsShown) private var settings
+  #endif
   var body: some View {
     HStack(spacing: 10) {
       Text(title).font(.system(.largeTitle, design: .rounded, weight: .bold)).tracking(-1)
         .minimumScaleFactor(0.7).lineLimit(1).accessibilityAddTraits(.isHeader)
       Spacer(minLength: 4)
       actions()
+      #if !targetEnvironment(macCatalyst)
+      // Always the same spot, on all four tabs
+      Button { settings.wrappedValue = true } label: { GlassIcon(icon: "gearshape") }
+        .buttonStyle(TouchFeedback()).accessibilityLabel("Settings")
+      #endif
     }.frame(minHeight: 44).padding(.top, 8).padding(.bottom, 5)
   }
 }
@@ -148,6 +156,7 @@ struct MusicRow<Trailing: View>: View {
       #endif
       trailing()
     }
+    .songDrag(song)
     #if targetEnvironment(macCatalyst)
     .background {
       RoundedRectangle(cornerRadius: 12).fill(.primary.opacity(hovered ? 0.09 : current ? 0.05 : 0))
@@ -162,7 +171,7 @@ struct LibraryPage: View {
   @ObservedObject var player: Player
   @Binding var expanded: Bool
   @Binding var importing: Bool
-  @Binding var settings: Bool
+  @Environment(\.sidebar) private var roomy
   @State private var filter = 0
   @State private var showSearch = false
   @State private var query = ""
@@ -188,21 +197,21 @@ struct LibraryPage: View {
           Task { await library.select(output) }
         } label: {
           if library.route == output {
-            Label(output.rawValue, systemImage: "checkmark")
+            Label(output.label, systemImage: "checkmark")
           } else {
-            Text(output.rawValue)
+            Text(output.label)
           }
         }
       }
     } label: {
       HStack(spacing: 7) {
         Circle().fill(library.online ? Color.mint : Color.secondary).frame(width: 7, height: 7)
-        Text(library.player.television?.name ?? (library.useHome ? Output.speakers : "This \(Output.phone.rawValue)"))
+        Text(library.player.television?.name ?? (library.soundsAtHome ? Output.houseSpeakers : "This \(Output.phone.rawValue)"))
         Image(systemName: "chevron.down").font(.caption2.bold())
       }.font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
         .frame(minHeight: 38).contentShape(.rect)
     }.buttonStyle(TouchFeedback()).accessibilityLabel("Library output")
-      .accessibilityValue(library.useHome ? Output.speakers : "This \(Output.phone.rawValue)")
+      .accessibilityValue(library.soundsAtHome ? Output.houseSpeakers : "This \(Output.phone.rawValue)")
   }
 
   private func row(_ song: Track, group: [Track]) -> some View {
@@ -226,7 +235,7 @@ struct LibraryPage: View {
           }
         }
         if library.online && song.remote != nil {
-          Button("Play on \(Output.home.rawValue)", systemImage: "hifispeaker.2.fill") {
+          Button("Play on \(Output.house)", systemImage: "hifispeaker.2.fill") {
             Task {
               library.player.leaveTV()
               library.route = .home
@@ -254,7 +263,7 @@ struct LibraryPage: View {
           .lineLimit(1).minimumScaleFactor(0.8)
       }
       #else
-      Text(["Songs", "Downloaded", "On \(Output.home.rawValue)"][filter]).font(.title2.bold())
+      Text(["Songs", "Downloaded", "On \(Output.house)"][filter]).font(.title2.bold())
         .accessibilityAddTraits(.isHeader)
       #endif
       Spacer(minLength: 0)
@@ -271,7 +280,7 @@ struct LibraryPage: View {
         Picker("Source", selection: $filter) {
           Text("All songs").tag(0)
           Text("Downloaded").tag(1)
-          Text(Output.home.rawValue).tag(2)
+          Text(Output.house).tag(2)
         }
       } label: {
         Image(systemName: "line.3.horizontal.decrease").frame(width: 40, height: 44).contentShape(
@@ -288,24 +297,27 @@ struct LibraryPage: View {
       LazyVStack(alignment: .leading, spacing: 0) {
         TitleRow(title: "Library") {
           #if targetEnvironment(macCatalyst)
-          Button {
-            library.playlists.sheet = .new([])
-          } label: {
-            GlassIcon(icon: "text.badge.plus")
-          }.help("New playlist").accessibilityLabel("New playlist")
+          if !roomy {
+            Button {
+              library.playlists.sheet = .new([])
+            } label: {
+              GlassIcon(icon: "text.badge.plus")
+            }.help("New playlist").accessibilityLabel("New playlist")
+          }
           #endif
-          Button {
-            settings = true
-          } label: {
-            GlassIcon(icon: "gearshape")
-          }.accessibilityLabel("Settings")
           Button {
             importing = true
           } label: {
             GlassIcon(icon: "plus", selected: true)
           }.accessibilityLabel("Add Music").disabled(library.busy != nil)
         }.buttonStyle(TouchFeedback())
-        output.padding(.top, -7)
+        if !roomy {
+          HStack(spacing: 12) {
+            output
+            JoinPill(library: library, nearby: library.nearby)
+            if library.remoteTrack != nil { PlayHereButton(library: library, small: true) }
+          }.padding(.top, -7)
+        }
         if library.online { SpeakerCard(library: library, room: library.speakers).padding(.top, 5) }
         if let busy = library.busy {
           HStack {
@@ -314,11 +326,14 @@ struct LibraryPage: View {
           }.font(.footnote).foregroundStyle(.secondary)
         }
         if !showSearch {
-          #if targetEnvironment(macCatalyst)
-          MacPlaylistShelf(library: library, store: library.playlists, expanded: $expanded)
-          #else
-          PlaylistShelf(library: library, store: library.playlists, expanded: $expanded)
-          #endif
+          MixShelf(library: library, mixes: library.mixes)
+          if !roomy {
+            #if targetEnvironment(macCatalyst)
+            MacPlaylistShelf(library: library, store: library.playlists)
+            #else
+            PlaylistShelf(library: library, store: library.playlists)
+            #endif
+          }
         }
         if library.tracks.isEmpty {
           VStack(spacing: 14) {
@@ -373,6 +388,7 @@ struct LibraryPage: View {
       .pageWash(library.tracks.first)
       #endif
       .refreshable { await library.refresh() }
+      .onAppear { Task { await library.mixes.makeIfDue(library) } }
   }
 }
 
@@ -381,10 +397,9 @@ struct LibraryPage: View {
 private struct MacPlaylistShelf: View {
   @ObservedObject var library: Library
   @ObservedObject var store: PlaylistStore
-  @Binding var expanded: Bool
   var body: some View {
     if !store.lists.isEmpty || store.pending || store.lastIssue != nil {
-      PlaylistShelf(library: library, store: store, expanded: $expanded)
+      PlaylistShelf(library: library, store: store)
     }
   }
 }

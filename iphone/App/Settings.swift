@@ -64,6 +64,11 @@ struct SettingsPane: View {
     section = .tv
     library.choosingTV = false
   }
+  private func showHome(_ wanted: Bool) {
+    guard wanted else { return }
+    section = .home
+    library.choosingHome = false
+  }
   private var page: some View {
     ScrollView {
       Group {
@@ -71,7 +76,7 @@ struct SettingsPane: View {
         case .look: LookSettings(library: library, close: close)
         case .sound: SoundSettings()
         case .tv: TVSettings(library: library, player: library.player)
-        case .home: HomeSettings(library: library, room: room)
+        case .home: HomeSettings(library: library, room: room, nearby: library.nearby)
         case .library: LibrarySettings(library: library, room: room, hearts: hearts, lists: library.playlists)
         case .keys: KeySettings()
         case .about: AboutSettings(library: library, close: close)
@@ -134,6 +139,7 @@ struct SettingsPane: View {
     }
     .foregroundStyle(.white).environment(\.colorScheme, .dark).tint(.pink)
     .onChange(of: library.choosingTV, initial: true) { _, wanted in showTV(wanted) }
+    .onChange(of: library.choosingHome, initial: true) { _, wanted in showHome(wanted) }
   }
   #else
   @State private var bannerVisible = false
@@ -176,6 +182,7 @@ struct SettingsPane: View {
     }
     .background { SettingsWash() }
     .onChange(of: library.choosingTV, initial: true) { _, wanted in showTV(wanted) }
+    .onChange(of: library.choosingHome, initial: true) { _, wanted in showHome(wanted) }
     .onReceive(library.player.$musicNotice) { notice in
       withAnimation(.easeOut(duration: 0.16)) { bannerVisible = notice != nil }
     }
@@ -490,7 +497,8 @@ private struct LibrarySettings: View {
           label: "Listening history",
           detail: library.recent.isEmpty ? "Nothing yet" : "\(library.recent.count) \(library.recent.count == 1 ? "song" : "songs"), kept only here"
         ) {
-          SettingsPill("Clear") { clearing = true }.disabled(library.recent.isEmpty).opacity(library.recent.isEmpty ? 0.4 : 1)
+          SettingsPill("Clear") { clearing = true }.disabled(library.recent.isEmpty && library.plays.isEmpty)
+            .opacity(library.recent.isEmpty && library.plays.isEmpty ? 0.4 : 1)
         }
       }.panel().padding(.top, 14)
       SettingsNote("Your history stays on this \(SettingsPane.device). Discover asks YouTube Music for songs like the ones you love.")

@@ -48,13 +48,20 @@ public class Playback extends Service {
     Source source;
     boolean refilling;
     /** The line under the title: who it is by, or what it waits for */
+    // What is heard here is written down once the song ends or is left.
+    long heard,heardAt;
+    void notePlay(){
+        if(song!=null&&!remote)db.played(song,heard,duration);
+        heard=0;
+    }
     String byline(){return song==null?"":remote?loading?"Buffering…":song.artist:advert?"Advert on the TV":waiting&&loading?"Waiting for YouTube…":song.artist;}
     java.util.function.Consumer<String> alert;
     void toast(String s){if(alert!=null)alert.accept(s);}
     java.util.function.BiConsumer<String,String> warn;
     void problem(String title,String detail){if(warn!=null)warn.accept(title,detail);}
     public void onCreate(){
-        super.onCreate();db=new Store(this);listen=new ListenHere(db);trip=new Trip(db);route=db.prefs.getInt("route",0);hearts=new HeartSync(this);room=new RoomClock(this);
+        super.onCreate();db=new Store(this);listen=new ListenHere(db);trip=new Trip(db);route=db.prefs.getInt("route",0);hearts=new HeartSync(this);
+        nearby=new Nearby(this,handler,this::sighted);room=new RoomClock(this);
         getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel("music","Playback",2));
         session=new MediaSession(this,"Musyca");session.setCallback(new MediaSession.Callback(){
             public void onPlay(){if(!playing)toggle();}
@@ -87,7 +94,7 @@ public class Playback extends Service {
         return START_NOT_STICKY;
     }
     public void onDestroy(){
-        noteEpisode(false);if(hand!=null)hand.close();
+        noteEpisode(false);notePlay();if(hand!=null)hand.close();
         listen.join(false);hearts.close();room.close();handler.removeCallbacksAndMessages(null);unregisterReceiver(noisy);release();session.release();
         if(Engine.owner==this)Engine.owner=null;
         getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);super.onDestroy();
@@ -123,7 +130,7 @@ public class Playback extends Service {
         if(!remote&&tv==null&&song!=null&&song.online())Engine.command(old,0,0);
         remote=ready=playing=loading=waiting=advert=false;
     }
-    void stopMusic(){noteEpisode(false);source=null;leaveTV();startAt=0;listen.join(false);release();song=null;session.setActive(false);getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();changed();}
+    void stopMusic(){noteEpisode(false);notePlay();source=null;leaveTV();startAt=0;listen.join(false);release();song=null;session.setActive(false);getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();changed();}
     long roomSequence;
     String roomRevision="";
     void now(Song song){source=null;play(List.of(song),0,true);}
@@ -136,6 +143,8 @@ public class Playback extends Service {
             items=new ArrayList<>(items);items.removeIf(s->!s.online());start=items.indexOf(first);
         }
         noteEpisode(false);
+        // The same song going on where it was isn't another play of it.
+        if(!(startAt>0&&items.get(start).equals(song)))notePlay();
         release();queue=new ArrayList<>();for(Song s:items)queue.add(db.live(s));index=start;song=queue.get(start);
         if(!retried.equals(song.key))retried="";
         long t=token;Song selection=song;
@@ -143,6 +152,8 @@ public class Playback extends Service {
         loading=playing=true;failed=false;resume=false;
         resumeAt=startAt>0&&startKey.equals(song.key)?startAt:episodeAt(song);startAt=0;clock(resumeAt);
         db.recent.remove(song);db.recent.add(0,song);if(db.recent.size()>30)db.recent.remove(30);db.save();
+        // A file only this phone has, chosen while the home has a queue: the output is this phone now.
+        if(tv==null&&route==0&&!song.online()&&song.remote.isEmpty()&&room.queued()){route=1;db.prefs.edit().putInt("route",route).apply();}
         remote=tv==null&&route!=1&&db.online&&(!db.localHostOnly()||queue.stream().noneMatch(Song::online))&&queue.stream().allMatch(s->s.online()||!s.remote.isEmpty());
         startForegroundService(new Intent(this,Playback.class));publish();
         if(!remote)listen.join(false);
@@ -211,6 +222,163 @@ public class Playback extends Service {
         }catch(org.json.JSONException ignored){}
     }
 
+    // ---- Homes in this Wi-Fi
+    Nearby nearby;
+    /** The home being joined */
+    Nearby.Home joining;
+    boolean offered,making,fetching;
+    Runnable homesChanged,homeReached,madeChanged;
+    /** Joined: whether music was playing here */
+    java.util.function.Consumer<Boolean> joinedHome;
+    /** The home wants its code first; the text says what was wrong with the last one */
+    java.util.function.BiConsumer<Nearby.Home,String> asksCode;
+    /** The sound was taken off the home while it played */
+    Runnable tookHere;
+
+    /** Homes that can be joined: none once this device has one */
+    List<Nearby.Home> near(){return db.paired()?new ArrayList<>():nearby.homes();}
+    private void sighted(){
+        if(db.paired()){
+            String mine=db.pinnedId();
+            for(Nearby.Home home:nearby.homes())if(home.id.equals(mine)){reach(home);break;}
+        }
+        if(homesChanged!=null)homesChanged.run();
+    }
+    /** The paired home says where it is: use that address, and connect at once. */
+    private void reach(Nearby.Home home){
+        boolean moved=false;
+        if(db.custom()){
+            moved=!home.host.equals(db.host)||home.port!=db.prefs.getInt("homePort",4533);
+            if(moved)db.moved(home.host,home.port);
+        }else db.route.found(home.host);
+        if(moved||!db.online){room.connect();if(homeReached!=null)homeReached.run();}
+    }
+    void join(Nearby.Home home,String typed){
+        if(joining!=null||db.paired())return;
+        joining=home;if(homesChanged!=null)homesChanged.run();
+        String device=android.provider.Settings.Global.getString(getContentResolver(),"device_name");
+        if(device==null||device.trim().isEmpty())device=Build.MODEL;
+        JSONObject guest=Store.obj("device",db.device(),"name",device.substring(0,Math.min(48,device.length())));
+        if(typed!=null)Store.put(guest,"code",typed);
+        String body=guest.toString();
+        new Thread(()->{
+            String code=null,fault=null;boolean asks=false;
+            try{
+                Join.Answer answer=Join.post(home.host,home.port,home.id,body);
+                JSONObject welcome=new JSONObject(answer.text),server=welcome.getJSONObject("server");
+                if(!Join.same(server.getString("cert"),answer.certificate))throw new javax.net.ssl.SSLException("Another certificate");
+                // It is reached where it was found, whatever it calls itself.
+                server.put("host",home.host);server.put("port",home.port);
+                code="home1."+android.util.Base64.encodeToString(welcome.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),android.util.Base64.NO_WRAP);
+            }catch(Join.Refused no){
+                try{JSONObject told=new JSONObject(no.text);fault=told.optString("error");asks="code".equals(told.optString("ask"));}catch(JSONException plain){fault="";}
+                if(fault.isEmpty())fault="The home didn’t let this phone in.";
+            }catch(javax.net.ssl.SSLException other){fault="This is not the home it claims to be.";}
+            catch(Exception e){fault="Check your connection and try again.";}
+            String made=code,why=fault;boolean ask=asks;
+            handler.post(()->{
+                joining=null;
+                if(made!=null)joined(home,made);
+                else if(ask&&asksCode!=null)asksCode.accept(home,typed==null?null:why);
+                else problem("Couldn’t join "+home.name,why);
+                if(homesChanged!=null)homesChanged.run();
+            });
+        },"Join").start();
+    }
+    private void joined(Nearby.Home home,String code){
+        try{
+            if(db.paired())return;
+            db.pair(db.host,code);
+        }catch(Exception e){problem("Couldn’t join "+home.name,"It sent something this app can’t use.");return;}
+        // Music that plays here isn't taken away by joining.
+        boolean busy=song!=null&&playing&&!remote;
+        route=busy?1:0;db.prefs.edit().putInt("route",route).apply();
+        room.connect();
+        if(joinedHome!=null)joinedHome.accept(busy);
+    }
+
+    /** Homes forgotten in this run: they stay joinable, but no notice brings them up again */
+    final Set<String> forgotten=new HashSet<>();
+    void forgetHome(){
+        if(!db.paired())return;
+        forgotten.add(db.pinnedId());
+        if(remote)stopMusic();
+        listen.join(false);room.forget();lost=null;
+        db.forgetHome();hearts.unsynced();
+        route=0;db.prefs.edit().putInt("route",0).apply();
+        changed();if(homesChanged!=null)homesChanged.run();
+    }
+
+    // ---- A home coming into reach, or going out of it
+    Runnable homeStays,homeLost;
+    void stayHere(){
+        route=1;db.prefs.edit().putInt("route",route).apply();
+        if(homeStays!=null)homeStays.run();changed();
+    }
+    /** What the home was playing when it went out of reach, to go on with here */
+    static final class Lost{
+        final List<Song> songs;final long at;
+        Lost(List<Song> songs,long at){this.songs=songs;this.at=at;}
+    }
+    Lost lost;
+    void lose(long at){
+        Lost rest=null;
+        if(playing&&song!=null&&playableHere(db.live(song))){
+            List<Song> list=new ArrayList<>();
+            for(Song item:queue.subList(Math.max(0,Math.min(index,queue.size())),queue.size())){Song s=db.live(item);if(playableHere(s))list.add(s);}
+            if(!list.isEmpty())rest=new Lost(list,at);
+        }
+        stopMusic();
+        lost=rest;if(rest!=null&&homeLost!=null)homeLost.run();
+    }
+    void goOn(Lost from){
+        route=1;db.prefs.edit().putInt("route",route).apply();
+        source=null;startKey=from.songs.get(0).key;startAt=Math.max(1,from.at);
+        play(from.songs,0);
+    }
+
+    // ---- Taking the sound off the home. Its queue is not touched: others may be listening.
+    private boolean playableHere(Song s){return s.online()||db.file(s).isFile();}
+    void playHere(){
+        if(!remote||song==null||fetching)return;
+        Song current=db.live(song);
+        if(playableHere(current)){takeHere(null);return;}
+        // It exists only at home, so it is fetched first.
+        fetching=true;changed();
+        Store.io.execute(()->{
+            boolean got;
+            try{db.home("download",null,current);got=true;}catch(Exception e){got=false;}
+            boolean fetched=got;
+            handler.post(()->{
+                fetching=false;
+                if(remote&&song!=null){
+                    if(!song.equals(current))playHere();else takeHere(fetched?null:current);
+                }
+                changed();
+            });
+        });
+    }
+    private void takeHere(Song lost){
+        long at=position();boolean on=playing;
+        List<Song> list=new ArrayList<>();
+        for(Song item:queue.subList(Math.max(0,Math.min(index,queue.size())),queue.size())){
+            Song s=db.live(item);
+            // What only the home has is fetched when its turn comes, as long as the home is there.
+            if(!s.equals(lost)&&(playableHere(s)||!s.remote.isEmpty()&&db.online))list.add(s);
+        }
+        if(list.isEmpty()){problem("Can’t play “"+song.title+"” here","It couldn’t be fetched from home.");return;}
+        route=1;db.prefs.edit().putInt("route",route).apply();
+        release();song=null;queue=new ArrayList<>();source=null;
+        Song first=list.get(0);
+        startAt=lost==null?Math.max(1,at):0;startKey=first.key;
+        if(on)play(list,0);
+        else{
+            listen.join(false);queue=list;index=0;song=first;duration=(long)(first.seconds*1000);
+            failed=false;loopA=loopB=-1;clock(startAt);lyricNote="Looking for lyrics…";loadLyrics();publish();
+        }
+        if(on&&tookHere!=null)tookHere.run();
+    }
+
     // ---- A TV plays the video in its own YouTube app, and this is its remote control
     TV tv;
     TV.Remote hand;
@@ -253,7 +421,7 @@ public class Playback extends Service {
         if(hand!=null)hand.close();
         boolean here=song!=null&&!remote&&song.online(),on=playing;long at=here?position():0;
         if(here){noteEpisode(false);if(tv==null)Engine.command(token,0,0);token++;if(local!=null){local.release();local=null;}}
-        else if(song!=null)release();
+        else if(song!=null){notePlay();release();}
         tv=next;hand=made;advert=false;
         session.setPlaybackToRemote(new VolumeProvider(VolumeProvider.VOLUME_CONTROL_ABSOLUTE,100,tvVolume){
             public void onSetVolumeTo(int v){setTVVolume(v);setCurrentVolume(tvVolume);}
@@ -299,7 +467,7 @@ public class Playback extends Service {
             int at=-1;for(int i=index+1;i<queue.size()&&at<0;i++)if(queue.get(i).video.equals(e.video))at=i;
             if(at<0)return; // someone else chose this one
             if(duration>40000)DiscoveryTaste.learn(db,song,DiscoveryTaste.Signal.FINISH);
-            noteEpisode(true);
+            noteEpisode(true);notePlay();
             index=at;song=queue.get(at);duration=(long)(song.seconds*1000);clock(0);loopA=loopB=-1;lyrics=null;lyricNote="Looking for lyrics…";
             db.recent.remove(song);db.recent.add(0,song);if(db.recent.size()>30)db.recent.remove(30);db.save();
             loadLyrics();refill();
@@ -383,7 +551,9 @@ public class Playback extends Service {
         try{
             local=new MediaPlayer();local.setAudioAttributes(attributes());local.setWakeMode(this,PowerManager.PARTIAL_WAKE_LOCK);
             local.setDataSource(db.file(song).getAbsolutePath());local.setOnPreparedListener(m->{if(local!=m)return;
-                duration=m.getDuration();loading=false;ready=true;clock(0);if(playing)m.start();publish();});
+                duration=m.getDuration();loading=false;ready=true;clock(0);
+                if(resumeAt>0){long to=Math.min(resumeAt,duration);resumeAt=0;m.seekTo(to,MediaPlayer.SEEK_CLOSEST);clock(to);}
+                if(playing)m.start();publish();});
             local.setOnCompletionListener(m->{if(m==local)ended();});
             local.setOnErrorListener((m,w,x)->{if(m==local)fail("Unsupported or damaged audio");return true;});
             local.prepareAsync();
@@ -453,7 +623,8 @@ public class Playback extends Service {
         if(remote){control(Store.obj("action",playing?"stop":"start"));return;}
         if(failed||(!remote&&!playing&&duration>0&&position()>=duration-50)){play(queue,index);return;}
         resume=false;
-        if(startAt>0&&song.online()){play(queue,index);return;}
+        // Waiting to go on at its second, or not opened yet
+        if(startAt>0||hand==null&&local==null&&!loading&&!song.online()){play(queue,index);return;}
         if(!playing&&tv==null&&getSystemService(AudioManager.class).requestAudioFocus(focus)!=1)return;
         clock(position());playing=!playing;
         if(hand!=null){if(playing)hand.resume();else hand.pause();}
@@ -476,7 +647,7 @@ public class Playback extends Service {
         if(n>0&&playing&&!loading&&position()>1000&&position()<25000)DiscoveryTaste.learn(db,song,DiscoveryTaste.Signal.SKIP);
         if(remote){control(Store.obj("action",n<0?"previous":"next"));return;}if(!queue.isEmpty())play(queue,Math.floorMod(index+n,queue.size()));}
     void ended(){
-        noteEpisode(true);
+        noteEpisode(true);notePlay();
         if(duration>40000&&position()>.8*duration)DiscoveryTaste.learn(db,song,DiscoveryTaste.Signal.FINISH);
         if(sleepEnd||repeat==0&&index==queue.size()-1){sleepEnd=false;playing=loading=false;clock(duration);publish();}
         else skip(repeat==2?0:1);
@@ -485,6 +656,8 @@ public class Playback extends Service {
         public void run(){
             long now=SystemClock.elapsedRealtime();
             if(sleepAt>0&&now>=sleepAt){sleepAt=0;if(playing)toggle();}
+            if(playing&&!loading&&!remote&&!advert&&heardAt>0)heard+=Math.min(now-heardAt,60000);
+            heardAt=now;
             if(playing&&local!=null&&ready)clock(local.getCurrentPosition());
             ahead();
             if(playing&&!loading&&song!=null&&song.podcast&&now-notedAt>10000)noteEpisode(false);

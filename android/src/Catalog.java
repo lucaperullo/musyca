@@ -159,7 +159,7 @@ class Catalog {
         if(seed!=null)song.reason="From "+seed.title+" · "+seed.artist;
         if(!list.contains(song))list.add(song);
     }
-    static String clean(String s){return Normalizer.normalize(s.toLowerCase(Locale.ROOT),Normalizer.Form.NFD).replaceAll("[^\\p{L}\\p{N}]","");}
+    static String clean(String s){return Mixes.clean(s);}
     static List<Song> discover(DiscoveryTaste taste,List<Song> seeds,List<Song> known,Set<String> hidden,boolean wide,List<Song> last)throws Exception{
         List<Future<List<Song>>> jobs=new ArrayList<>();
         for(Song seed:seeds)jobs.add(stationsIO.submit(()->request("",seed)));

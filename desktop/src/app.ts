@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from "react";
 import { taste } from "./discover";
 import { lines as lay, parse } from "./lyrics";
+import { makeMixes, type Known, type Mix, type Play } from "./mixes";
 import {
   artwork, files, online, reason, shuffled, system,
-  type CoreEvent, type Home, type Playlist, type Room, type Track, type TV, type TVEvent, type Video, type Word,
+  type CoreEvent, type Home, type NearHome, type Playlist, type Room, type Track, type TV, type TVEvent, type Video, type Word,
 } from "./model";
 
 /** Everything Musyca is doing, in one place. Screens read it through `useApp` and call its methods.
@@ -13,14 +14,16 @@ export type Tab = "library" | "discover" | "favourites" | "search";
 export type Route = "automatic" | "home" | "here";
 export type Repeat = "off" | "queue" | "song";
 export type Sleep = "off" | "song" | number;
-export type Notice = { id: number; title: string; detail?: string; icon?: string; cover?: Track; action?: string; run?: () => void };
+export type Notice = { id: number; title: string; detail?: string; icon?: string; cover?: Track; action?: string; run?: () => void; stay?: number };
 export type Sheet =
-  | { kind: "settings" } | { kind: "new"; songs: Track[] } | { kind: "choose"; song: Track } | { kind: "edit"; id: string }
+  | { kind: "settings"; at?: string } | { kind: "new"; songs: Track[] } | { kind: "choose"; song: Track } | { kind: "edit"; id: string }
   | { kind: "add"; id: string } | { kind: "queue" } | { kind: "finder" } | { kind: "timer" }
+  /** A home asks for its code. `fault` is what was wrong with the last one. */
+  | { kind: "code"; home: NearHome; fault?: string; back?: Sheet }
   /** `back` is the sheet the question came from. */
   | { kind: "ask"; title: string; action: string; run: () => void; back?: Sheet };
-/** Where the library is: its front, all playlists, or one of them. */
-export type Place = { kind: "songs" } | { kind: "playlists" } | { kind: "playlist"; id: string };
+/** Where the library is: its front, all playlists, one of them, or one that was made for you. */
+export type Place = { kind: "songs" } | { kind: "playlists" } | { kind: "playlist" | "mix"; id: string };
 
 type HeartEdit = { id: string; song: Track; liked: boolean };
 type Hearts = { songs: Track[]; version: number; aliases: Record<string, string> | null; pending: HeartEdit[] };
@@ -92,6 +95,15 @@ class Musyca {
   roomBusy = false;
   route: Route = "automatic";
   private roomItems: Track[] = [];
+  /** Homes in this network that this computer hasn't joined. */
+  homes: NearHome[] = [];
+  /** The home that is being joined, or that a song is being fetched from. */
+  joining: string | null = null;
+  fetching = false;
+  private sighted = new Map<string, { home: NearHome; at: number }>();
+  private offers: Record<string, number> = {};
+  private opened = false;
+  private offered = false;
 
   // ---- This computer
   private localQueue: Track[] = [];
@@ -182,6 +194,12 @@ class Musyca {
     this.episodes = (memory.episodes as Record<string, number>) ?? {};
     this.linked = (memory.tvs as TV[]) ?? [];
     taste.recall(memory.taste);
+    this.plays = (memory.plays as Play[]) ?? this.recent.filter((it) => !it.video?.podcast).map((song, i) => ({ key: song.key, at: Math.floor(Date.now() / 1000) - i * 3600, done: true, song }));
+    const made = memory.mixes as { day: string; list: Mix[] } | undefined;
+    this.mixDay = made?.day ?? "";
+    this.mixes = made?.list ?? [];
+    setTimeout(() => void this.mixAgain(), 20_000);
+    setInterval(() => { if (!document.hidden) void this.mixAgain(); }, 1_800_000);
     this.listen();
     const slim = matchMedia("(max-width: 879px)"), fit = () => this.set({ narrow: slim.matches, peek: false });
     slim.addEventListener("change", fit);
@@ -189,7 +207,15 @@ class Musyca {
     this.ready = true;
     this.emit();
     if (home) this.follow();
+    this.offers = (memory.homeOffers as Record<string, number>) ?? {};
+    const look = () => { if (!document.hidden) void this.lookForHomes(); };
+    look();
+    setInterval(() => { if (!this.home || !this.online) look(); }, 8_000);
+    addEventListener("online", look);
+    document.addEventListener("visibilitychange", look);
   }
+  /** The launch is over and the window can be used. */
+  settle() { this.opened = true; this.offerHome(); }
 
   change<K extends keyof Settings>(key: K, value: Settings[K]) {
     this.settings = { ...this.settings, [key]: value };
@@ -200,7 +226,7 @@ class Musyca {
   show(notice: Omit<Notice, "id">) {
     const id = Date.now() + Math.random();
     this.set({ notice: { id, ...notice } });
-    setTimeout(() => { if (this.notice?.id === id) this.set({ notice: null }); }, notice.run || notice.icon === "alert" ? 4900 : 3100);
+    setTimeout(() => { if (this.notice?.id === id) this.set({ notice: null }); }, notice.stay ?? (notice.run || notice.icon === "alert" ? 4900 : 3100));
   }
   problem(title: string, error?: unknown) {
     this.show({ title, detail: error === undefined ? undefined : reason(error), icon: "alert" });
@@ -209,6 +235,7 @@ class Musyca {
   open(sheet: Sheet | null) { this.set({ sheet }); }
   go(tab: Tab, place: Place = { kind: "songs" }) {
     if (tab === "search" || tab === "discover") system.core({ do: "warm" });
+    if (tab === "library") void this.mixAgain();
     // Everything that lies over the pages steps aside. A tab that is already open goes to its top.
     const { place: old } = this, here = tab === this.tab && place.kind === old.kind && (place as { id?: string }).id === (old as { id?: string }).id && !this.expanded && !this.sheet && !this.peek;
     this.set({ tab, place, expanded: false, sheet: null, peek: false });
@@ -220,12 +247,75 @@ class Musyca {
   get queueShown() { return !!this.current && (this.narrow ? this.peek : this.settings.showQueue); }
   showQueue(on: boolean) { if (this.narrow) this.set({ peek: on }); else this.change("showQueue", on); }
 
-  clearHistory() { this.recent = []; void system.remember("recent", []); this.emit(); }
+  clearHistory() {
+    this.recent = [];
+    this.plays = [];
+    this.mixDay = "";
+    this.mixes = [];
+    for (const [key, value] of [["recent", []], ["plays", []], ["mixes", { day: "", list: [] }]] as const) void system.remember(key, value);
+    this.emit();
+    void this.mixAgain();
+  }
+
+  // ---- What was played, and the playlists made from it
+
+  plays: Play[] = [];
+  mixes: Mix[] = [];
+  /** The mix that is being made again, or "all". */
+  mixing: string | null = null;
+  private mixDay = "";
+  private began = 0;
+  private counted = false;
+  /** Counts a song once it was really heard. */
+  private notePlay(done = false) {
+    const song = this.here, at = this.elapsed;
+    if (!song || this.counted || song.video?.podcast || (this.loading && !done)) return;
+    const heard = at - this.began;
+    if (!done && heard < 30 && !(this.length > 0 && heard >= this.length / 2)) return;
+    this.counted = true;
+    const mine = this.tracks.some((it) => it.key === song.key);
+    // The song itself is kept once, with its last play.
+    this.plays = [{ key: song.key, at: Math.floor(Date.now() / 1000), done: done || (this.length > 0 && at >= this.length * 0.85), ...(!mine && { song }) },
+      ...this.plays.map((it) => (it.key === song.key && it.song ? { key: it.key, at: it.at, done: it.done } : it))].slice(0, 2000);
+    void system.remember("plays", this.plays);
+  }
+  get known(): Known { return { tracks: this.tracks, favourites: this.hearts.songs, playlists: this.shelf.lists, plays: this.plays, hidden: this.hidden }; }
+  readonly catalogue = { radio: system.neighbours, find: system.search };
+  mix(id: string) { return this.mixes.find((it) => it.id === id); }
+  /** Once a day, or one of them because you asked for it. */
+  async mixAgain(only?: Mix) {
+    const day = new Date().toDateString();
+    if (this.mixing || (!only && this.mixDay === day)) return;
+    this.set({ mixing: only?.id ?? "all" });
+    const { mixes, reached } = await makeMixes(this.known, this.catalogue, only).catch(() => ({ mixes: [] as Mix[], reached: false }));
+    this.mixing = null;
+    if (only) {
+      if (mixes[0]) this.mixes = this.mixes.map((it) => (it.id === only.id ? mixes[0] : it));
+      else this.problem("No other songs right now", "Try again a little later.");
+    } else if (mixes.length && (reached || !this.mixes.length)) {
+      this.mixes = mixes;
+      // Without the catalogue only a part of them could be made.
+      if (reached) this.mixDay = day;
+    }
+    void system.remember("mixes", { day: this.mixDay, list: this.mixes });
+    this.emit();
+  }
+  keepMix(mix: Mix) {
+    const id = crypto.randomUUID().toUpperCase();
+    if (this.savePlaylist({ id, name: mix.name, detail: mix.why, tracks: mix.tracks, picks: [] }))
+      this.show({ title: "Kept as a playlist", detail: mix.name, icon: "check", action: "Open", run: () => this.go("library", { kind: "playlist", id }) });
+  }
+  addTo(id: string, songs: Track[]) {
+    const list = this.playlist(id), keys = new Set(list?.tracks.map((it) => it.key)), fresh = songs.filter((it) => !keys.has(it.key));
+    if (!list) return;
+    if (!fresh.length) return this.show({ title: `Already in ${list.name}`, cover: songs[0] });
+    if (this.savePlaylist({ ...list, tracks: [...list.tracks, ...fresh] })) this.show({ title: `Added to ${list.name}`, detail: fresh.length > 1 ? `${fresh.length} songs` : fresh[0].title, cover: fresh[0] });
+  }
 
   // ---- What is playing
 
   get useHome() { return this.online && this.route !== "here" && !this.tv; }
-  private get followed(): Track | null {
+  get followed(): Track | null {
     return this.useHome && this.room?.queue?.length ? this.roomItems[this.room.currentIndex] ?? null : null;
   }
   /** The home server is playing what this window shows. */
@@ -239,6 +329,7 @@ class Musyca {
   get elapsed() {
     if (this.shared) return this.room!.position + (this.room!.playing && !this.room!.loading ? now() - this.room!.at : 0);
     if (!this.here) return 0;
+    if (this.left !== null) return this.left;
     // The engine reports all the time, a TV only when something changes.
     if (this.stream) return this.spot.position + (this.wanted && !this.loading ? Math.min(now() - this.spot.at, this.tv ? Infinity : 1.5) : 0);
     return this.audio.currentTime;
@@ -247,8 +338,11 @@ class Musyca {
   get volume() { return this.shared ? this.room!.gain : this.tv ? this.tvVolume : this.settings.volume; }
   /** The line under the title: who it is by, or what it waits for. */
   get byline() { return this.shared || !this.current ? this.current?.artist : this.advert ? "Advert on the TV" : this.waiting ? "Waiting for YouTube…" : this.current.artist; }
+  /** Whether the home plays, or would play the next song. A song that is only here plays here. */
+  get atHome() { return this.shared || (this.useHome && !this.here); }
   get device() { return this.platform === "win32" ? "PC" : this.platform === "darwin" ? "Mac" : "computer"; }
-  playable = (track: Track) => !!track.video || !!track.saved;
+  /** What only the home has is fetched when its turn comes. */
+  playable = (track: Track) => !!track.video || !!track.saved || (!!track.remote && this.online);
 
   /** `source` finds what comes after the list. */
   async play(song: Track, list: Track[], open = true, source: (() => Promise<Track[]>) | null = null) {
@@ -268,6 +362,8 @@ class Musyca {
       const queue = this.resolved(items).filter((it) => (this.tv ? !!it.video : this.playable(it)));
       const index = queue.findIndex((it) => it.key === song.key);
       if (index < 0) return;
+      // Only this device has the song, and the home has a queue of its own.
+      if (this.shared) this.route = "here";
       this.localQueue = queue;
       this.index = index;
       this.load();
@@ -299,6 +395,8 @@ class Musyca {
     const song = this.localQueue[this.index];
     if (!song) return;
     this.noteEpisode();
+    this.notePlay();
+    this.counted = false;
     this.loop(null);
     this.left = null;
     if (this.sleep === "song" && this.here?.key !== song.key) this.sleep = "off";
@@ -308,7 +406,7 @@ class Musyca {
     this.failure = null;
     this.length = song.seconds;
     this.resumeAt = from || (song.video?.podcast ? this.episodes[song.video.id] ?? 0 : 0);
-    this.spot = { position: this.resumeAt, at: now() };
+    this.spot = { position: this.began = this.resumeAt, at: now() };
     this.wanted = true;
     clearTimeout(this.deadline);
     this.wait(!!song.video);
@@ -326,10 +424,23 @@ class Musyca {
       void this.quiet.play().catch(() => {});
     } else {
       this.quiet.pause();
-      this.loading = false;
-      this.audio.src = files.song(song);
-      this.audio.volume = this.settings.volume;
-      void this.audio.play().catch(() => {});
+      this.audio.pause();
+      if (song.saved) {
+        this.loading = false;
+        this.audio.src = files.song(song);
+        this.audio.currentTime = this.resumeAt;
+        this.resumeAt = 0;
+        this.audio.volume = this.settings.volume;
+        void this.audio.play().catch(() => {});
+      } else {
+        this.loading = true;
+        const token = ++this.token, at = this.resumeAt;
+        this.save(song).then(() => {
+          if (this.token !== token || !this.wanted) return;
+          this.localQueue = this.resolved(this.localQueue);
+          this.load(at);
+        }, (error) => { if (this.token === token) this.fail(reason(error), `Can’t play “${song.title}”`); });
+      }
     }
     this.recent = [song, ...this.recent.filter((it) => it.key !== song.key)].slice(0, 30);
     void system.remember("recent", this.recent);
@@ -459,6 +570,7 @@ class Musyca {
   private ended() {
     if (this.here && this.length > 40) taste.learn(this.here, "finish");
     this.noteEpisode(true);
+    this.notePlay(true);
     if (this.sleep === "song") this.sleep = "off";
     else if (this.practice) { this.seek(this.practice[0], true); this.resume(); return; } else if (this.repeat === "song") { this.load(); return; } else if (this.index + 1 < this.localQueue.length || this.repeat === "queue") { void this.next(); return; }
     this.wanted = false;
@@ -517,6 +629,7 @@ class Musyca {
   private stop() {
     if (!this.here) return;
     this.noteEpisode();
+    this.notePlay();
     this.wait(false);
     if (this.stream && !this.tv) system.core({ do: "stop", token: this.token });
     this.token++;
@@ -702,6 +815,9 @@ class Musyca {
       if (at < 0) return this.emit(); // someone else chose this one
       if (this.length > 40) taste.learn(this.here, "finish");
       this.noteEpisode(true);
+      this.notePlay(true);
+      this.counted = false;
+      this.began = 0;
       this.index = at;
       this.here = this.localQueue[at];
       this.length = this.here.seconds;
@@ -925,10 +1041,29 @@ class Musyca {
         if (first || now() - songs > 60) { songs = now(); void this.refresh(); }
       } catch {
         if (run !== this.following) return;
-        if (this.online) { this.online = false; this.room = null; this.roomItems = []; this.emit(); this.readLyrics(); }
+        if (this.online) this.lost();
+        // It may only have moved to another address.
+        void this.lookForHomes();
         await new Promise((done) => setTimeout(done, 4000));
       }
     }
+  }
+  /** The home is out of reach. What it played can go on here, unless the song is only there. */
+  private lost() {
+    const at = this.elapsed, name = this.home!.name, on = this.shared && this.playing;
+    const list = on ? this.roomItems.slice(this.room!.currentIndex).filter((it, i) => !!it.video || !!it.saved || !i) : [], [song] = list;
+    this.online = false;
+    this.room = null;
+    this.roomItems = [];
+    this.emit();
+    this.readLyrics();
+    if (song?.video || song?.saved) this.show({ title: `${name} is out of reach`, detail: "The music can go on here", icon: "speakers", action: "Play here", stay: 9000, run: () => {
+      this.localQueue = this.resolved(list);
+      this.index = 0;
+      this.source = null;
+      this.route = "here";
+      this.load(at);
+    } });
   }
   private async refresh() {
     try {
@@ -955,7 +1090,14 @@ class Musyca {
       ?? { key: "nd-" + id, remote: id, title: "Library updating…", artist: this.home?.name ?? "", ext: "mp3", seconds: 0 });
     if (old && this.settings.sharedNotices && !this.roomBusy && value.tracks && old.tracks && value.tracks.length > old.tracks.length)
       this.show({ title: "Added to shared queue", detail: value.tracks.at(-1)!.title, cover: value.tracks.at(-1) });
-    if (this.shared && this.here) this.stop();
+    // Music that plays here isn't taken away by a home that comes into reach or begins to play.
+    if (this.shared && this.here) {
+      if (!this.wanted) this.stop();
+      else {
+        this.route = "here";
+        this.show({ title: `${this.home!.name} is here`, detail: "Your music stays here", icon: "speakers", action: "Play there", stay: 7000, run: () => this.select("home") });
+      }
+    }
     if (this.shared) void this.refill();
     this.announce();
     this.emit();
@@ -977,18 +1119,121 @@ class Musyca {
     this.show({ title: next ? "Playing next at home" : "Added at home", detail: items[0].title, cover: items[0] });
   }
   select(route: Route) {
+    if (route === "here" && this.shared) return void this.playHere();
+    if (route !== "here" && this.online && this.here && this.wanted && !this.tv && !this.room?.playing) return void this.playThere(route);
     this.leaveTV();
     this.route = route;
     if (this.shared && this.here) this.stop();
     this.announce();
     this.emit();
   }
-  async pair(code: string) {
-    await system.pair(code);
+  async pair(code: string) { await system.pair(code); await this.joined(); }
+
+  // ---- A home that is there says so itself
+
+  private searching = false;
+  private async lookForHomes() {
+    if (this.searching) return;
+    this.searching = true;
+    const { homes, mine } = await system.homeLook().catch(() => ({ homes: [], mine: false }));
+    this.searching = false;
+    // One lost answer doesn't mean that a home is gone.
+    for (const home of homes) this.sighted.set(home.id, { home, at: now() });
+    for (const [id, { at }] of this.sighted) if (now() - at > 50) this.sighted.delete(id);
+    const near = [...this.sighted.values()].map((it) => it.home).sort((a, b) => a.name.localeCompare(b.name));
+    if (JSON.stringify(near) !== JSON.stringify(this.homes)) this.set({ homes: near });
+    if (mine && this.home && !this.online) void this.follow();
+    this.offerHome();
+  }
+  private offerHome() {
+    const home = this.homes.find((it) => (this.offers[it.id] ?? 0) < 3);
+    if (this.home || !home || !this.opened || this.offered) return;
+    this.offered = true;
+    this.offers = { ...this.offers, [home.id]: (this.offers[home.id] ?? 0) + 1 };
+    void system.remember("homeOffers", this.offers);
+    this.show({ title: `${home.name} is here`, detail: "Join its music and speakers", icon: "speakers", action: "Join", stay: 9000, run: () => void this.join(home) });
+  }
+  async join(home: NearHome, code?: string) {
+    if (this.joining) return;
+    if (!home.open) return this.open({ kind: "settings", at: "home" });
+    this.set({ joining: home.id });
+    const from = this.sheet, back = from?.kind === "code" ? from.back : from?.kind === "settings" ? from : undefined;
+    try {
+      const answer = await system.homeJoin(home.id, code);
+      if ("ask" in answer) this.open({ kind: "code", home, back, fault: code ? answer.ask : undefined });
+      else { if (from?.kind === "code") this.open(back ?? null); await this.joined(); }
+    } catch (error) {
+      if (from?.kind === "code") this.open({ ...from, fault: String((error as Error).message).replace(/^.*?Error: /, "") });
+      else this.problem(`Couldn’t join ${home.name}`, error);
+    }
+    this.set({ joining: null });
+  }
+  /** Music that plays here isn't taken away by joining. */
+  private async joined() {
+    const busy = this.playing;
+    // The first exchange with a home replaces the playlists here by the home's. So all of them go along.
+    if (!this.home) {
+      this.shelf = { ...this.shelf, dirty: this.shelf.lists.map((it) => it.id), deleted: [] };
+      this.hearts = { ...this.hearts, version: -1, aliases: null };
+      void system.remember("shelf", this.shelf);
+    }
     this.home = (await system.start()).home;
+    this.sighted.clear();
+    this.homes = [];
+    this.route = busy ? "here" : "automatic";
     this.online = false;
     void this.follow();
-    this.show({ title: "Connected", detail: this.home?.name, icon: "check" });
+    const { name } = this.home!;
+    this.show(busy ? { title: `Joined ${name}`, detail: "Your music stays here", icon: "speakers", action: "Play there", stay: 7000, run: () => this.select("home") }
+      : { title: `Joined ${name}`, detail: "Its music plays on its speakers", icon: "speakers", action: "Play here", stay: 7000, run: () => this.select("here") });
+  }
+
+  /** A silent home takes the song over, at the same second. If it can't play it, the home is only followed. */
+  private async playThere(route: Route) {
+    const song = this.here!, at = this.elapsed, fits = (it: Track) => (it.video ? !this.home!.localOnly : !!it.remote);
+    if (fits(song)) {
+      try {
+        const room = await system.control("set", { tracks: this.localQueue.slice(this.index).filter(fits).slice(0, 100).map((it) => (it.video ? wire(it) : { remote: it.remote })) });
+        if (this.here !== song) return;
+        this.stop();
+        this.route = route;
+        this.receive({ ...room, position: at });
+        if (at > 1) await this.control("skip", { index: 0, expected: 0, offset: Math.floor(at) });
+        return;
+      } catch (error) { return this.problem("Couldn’t play there", error); }
+    }
+    this.route = route;
+    if (this.shared) this.stop();
+    else if (this.wanted) this.show({ title: "This song only plays here", detail: `${this.home!.name} plays what you choose next`, icon: "speakers" });
+    this.emit();
+  }
+
+  /** Takes the sound off the home: the song goes on here, at the same second. Nothing changes there. */
+  async playHere() {
+    const song = this.followed, { home } = this;
+    if (!song || !home || this.fetching) return;
+    if (!song.video && !song.saved) {
+      this.set({ fetching: true });
+      try { await this.save(song); } catch (error) { this.set({ fetching: false }); return this.problem(`Can’t play “${song.title}” here`, error); }
+      this.set({ fetching: false });
+      if (this.followed?.key !== song.key) return void this.playHere();
+    }
+    const at = this.elapsed, on = this.playing;
+    this.localQueue = this.resolved(this.roomItems.slice(this.room!.currentIndex)).filter(this.playable);
+    this.index = 0;
+    this.source = null;
+    this.route = "here";
+    if (on) this.load(at);
+    else {
+      [this.here] = this.localQueue;
+      this.length = this.here.seconds;
+      this.spot = { position: at, at: now() };
+      this.left = at;
+    }
+    this.announce();
+    this.emit();
+    this.show({ title: on ? "Playing here now" : "The song waits here", detail: on ? `${home.name} plays on` : undefined, icon: "computer",
+      ...(on && { action: "Pause it there", stay: 7000, run: () => void this.control("stop") }) });
   }
   async unpair() {
     await system.forgetHome();
@@ -1088,7 +1333,8 @@ class Musyca {
     system.onCore((event) => this.hear(event));
     system.onTV((event) => this.hearTV(event));
     system.onCommand((action) => { if (action === "toggle") this.toggle(); else if (action === "next") void this.next(); else void this.previous(); });
-    system.onImporting((done, all) => this.set({ busy: `Importing ${Math.min(done + 1, all)} of ${all}` }));
+    // The last message can come after the import itself has ended.
+    system.onImporting((done, all) => { if (done < all && this.busy?.startsWith("Importing")) this.set({ busy: `Importing ${done + 1} of ${all}` }); });
     this.audio.addEventListener("ended", () => { if (!this.stream) this.ended(); });
     this.audio.addEventListener("durationchange", () => { if (Number.isFinite(this.audio.duration)) { this.length = this.audio.duration; this.announce(); this.emit(); } });
     this.audio.addEventListener("error", () => { if (this.here && !this.stream && this.audio.hasAttribute("src")) this.fail("This file could not be played."); });

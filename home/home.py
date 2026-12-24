@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import signal
 import ssl
 import subprocess
 import tempfile
@@ -19,8 +20,10 @@ import threading
 import time
 from urllib.parse import unquote
 
+import announce
 import commands
 import cuehub
+import doors
 import hearts
 import playlists
 import recordings
@@ -36,9 +39,27 @@ def private(address):
     return any(ipaddress.ip_address(address) in n for n in NETWORKS)
 
 
+def here(config):
+    """The address of this home now. Without a fixed one it follows the computer's own."""
+    return config["host"] if not config.get("moves") else announce.address() or config["host"]
+
+
+def certificate():
+    return ssl.PEM_cert_to_DER_cert((ROOT/"cert.pem").read_text())
+
+
+def joining():
+    """"open": devices in this network join by themselves, with the home's code if it has one. "code": only with
+    the setup code, as in homes made before 1.2."""
+    return "open" if json.loads(CONFIG.read_text()).get("join")=="open" else "code"
+
+
 def setup(args):
     if CONFIG.exists():
         raise SystemExit("A home is already configured. Keep its credentials or choose another state directory.")
+    moves=not args.address
+    args.address=args.address or announce.address()
+    if not args.address:raise SystemExit("Connect this computer to your home network first.")
     if not private(args.address) or not 1024<=args.port<=65535 or not 1<=len(args.name)<=48:
         raise SystemExit("Choose a private LAN IPv4 address, port 1024–65535 and a name up to 48 characters.")
     if not all(shutil.which(exe) for exe in ("openssl","ffplay","ffprobe")):
@@ -53,16 +74,26 @@ def setup(args):
                     "-addext","subjectAltName=IP:"+args.address,"-keyout",str(ROOT/"key.pem"),
                     "-out",str(ROOT/"cert.pem")],check=True)
     config=dict(host=args.address,port=args.port,music=str(media),name=args.name,
+                moves=moves,join="code" if args.closed else "open",
                 lyrics=args.web_lyrics,uploads=args.uploads,password=secrets.token_urlsafe(32))
     CONFIG.write_text(json.dumps(config,indent=2))
     print("Configured",args.name,"on",args.address,"port",args.port)
+    print("Now start it with: python3 home.py serve")
+    if args.closed:return
+    print("Musyca on this network then offers to join it.")
+    if args.code:doors.manage(doors.Doors(ROOT/"devices.json"),"code")
+    else:print("Nobody needs a code. To ask for one: python3 home.py code")
+
+
+def welcome(config,key):
+    """What an app needs to know this home and to be let in."""
+    server=dict(name=config["name"],host=here(config),port=config["port"],
+                cert=base64.b64encode(certificate()).decode(),localOnly=True)
+    return dict(server=server,password=key)
 
 
 def invitation(config):
-    cert=ssl.PEM_cert_to_DER_cert((ROOT/"cert.pem").read_text())
-    server=dict(name=config["name"],host=config["host"],port=config["port"],
-                cert=base64.b64encode(cert).decode(),localOnly=True)
-    return "home1."+base64.b64encode(json.dumps(dict(server=server,password=config["password"])).encode()).decode()
+    return "home1."+base64.b64encode(json.dumps(welcome(config,config["password"])).encode()).decode()
 
 
 @functools.lru_cache(maxsize=8000)
@@ -94,6 +125,7 @@ class Household:
         from queue_controller import Room
         self.room=Room()
         self.hearts=hearts.Hearts()
+        self.doors=doors.Doors(ROOT/"devices.json")
         self.scan_lock=threading.Lock()
         self.scan()
         # Revalidate every saved path against the current media root.
@@ -180,13 +212,29 @@ class Handler(BaseHTTPRequestHandler):
         home.scan()
         self.reply({"key":song["key"]})
 
+    def welcomed(self,home):
+        try:
+            user,_,key=base64.b64decode(self.headers.get("Authorization","")[6:],validate=True).decode().partition(":")
+        except ValueError:
+            return False
+        return user=="iphone" and (hmac.compare_digest(key.encode(),home.config["password"].encode()) or home.doors.knows(key))
+
+    def join(self,home,length):
+        if joining()!="open":return self.reply({"error":"This home wants its setup code."},403)
+        if not 0<length<=2000:raise ValueError()
+        guest=json.loads(self.rfile.read(length))
+        try:key=home.doors.join(guest["device"],guest.get("name",""),guest.get("code"))
+        except doors.Refused as why:return self.reply({"error":str(why)},429)
+        except doors.Asked as why:return self.reply({"error":str(why),"ask":"code"},403)
+        print("Joined:",home.doors.devices[home.doors.mark(key)]["name"],flush=True)
+        self.reply(welcome(home.config,key))
+
     def do_POST(self):
         home=self.server.house
-        token="Basic "+base64.b64encode(("iphone:"+home.config["password"]).encode()).decode()
-        if not hmac.compare_digest(self.headers.get("Authorization","").encode(),token.encode()):
-            return self.reply({"error":"Check pairing."},401)
         try:
             n=int(self.headers.get("Content-Length","0"))
+            if self.path=="/join":return self.join(home,n)
+            if not self.welcomed(home):return self.reply({"error":"Check pairing."},401)
             if self.path=="/upload":return self.upload(home,n)
             if not 0<=n<=playlists.MAX_BYTES:raise ValueError()
             obj=json.loads(self.rfile.read(n)) if n else {}
@@ -226,7 +274,9 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     def verify_request(self,request,address):
-        return private(address[0]) or ipaddress.ip_address(address[0]).is_loopback
+        # Only from the home network, and only to this home's own address in it.
+        if ipaddress.ip_address(address[0]).is_loopback:return True
+        return private(address[0]) and request.getsockname()[0]==here(self.house.config)
 
     def finish_request(self,request,address):
         request.settimeout(30)
@@ -242,30 +292,48 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     commands=parser.add_subparsers(dest="action",required=True)
     configure=commands.add_parser("setup")
-    configure.add_argument("--address",required=True)
+    configure.add_argument("--address",help="a fixed address of this computer. Without it, the home follows the computer's own")
     configure.add_argument("--port",default=4533,type=int)
     configure.add_argument("--name",default="Musyca Home")
     configure.add_argument("--music",required=True)
     configure.add_argument("--web-lyrics",action="store_true")
     configure.add_argument("--uploads",action="store_true")
+    configure.add_argument("--code",action="store_true",help="choose a code that new devices are asked for")
+    configure.add_argument("--closed",action="store_true",help="let nobody join without the setup code that pair prints")
     commands.add_parser("pair")
     commands.add_parser("serve")
+    commands.add_parser("join",help="let devices in this network join by themselves, or not").add_argument("who",choices=("open","closed"))
+    doors.commands(commands)
     args=parser.parse_args()
     if args.action=="setup":return setup(args)
     config=json.loads(CONFIG.read_text())
     if args.action=="pair":
         print(invitation(config))
         return
-    if not private(config["host"]):raise SystemExit("Set the private LAN address in config.json.")
-    with Server((config["host"],config["port"]),Handler) as server:
+    if args.action=="join":
+        CONFIG.write_text(json.dumps({**config,"join":"open" if args.who=="open" else "code"},indent=2))
+        print("Devices in this network can join by themselves." if args.who=="open" else "New devices need the setup code that pair prints.")
+        return
+    if args.action in ("code","devices","remove"):
+        doors.manage(doors.Doors(ROOT/"devices.json"),args.action,getattr(args,"name",None),getattr(args,"off",False))
+        if args.action=="code" and joining()!="open":CONFIG.write_text(json.dumps({**config,"join":"open"},indent=2))
+        return
+    if not private(here(config)):raise SystemExit("Set the private LAN address in config.json.")
+    with Server(("" if config.get("moves") else config["host"],config["port"]),Handler) as server:
         server.tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         server.tls.minimum_version=ssl.TLSVersion.TLSv1_2
         server.tls.load_cert_chain(ROOT/"cert.pem",ROOT/"key.pem")
         server.house=Household(config)
-        print("Serving",config["name"],config["host"],config["port"],flush=True)
+        print("Serving",config["name"],here(config),config["port"],flush=True)
+        ident=hashlib.sha256(certificate()).hexdigest()[:32]
+        sign=announce.Announcement(config["name"],ident,config["port"],lambda:dict(v=1,n=config["name"],id=ident,join=joining()))
+        sign.start()
+        # Also when the system stops it, so that the apps no longer offer a home that is gone.
+        signal.signal(signal.SIGTERM,signal.default_int_handler)
         try:server.serve_forever()
         except KeyboardInterrupt:pass
         finally:
+            sign.close()
             room=server.house.room
             with room.cv:
                 room.discard("active")

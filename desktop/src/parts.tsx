@@ -1,6 +1,6 @@
 import {
   memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore,
-  type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type MouseEvent, type PointerEvent, type ReactNode,
+  type ButtonHTMLAttributes, type CSSProperties, type DragEvent, type HTMLAttributes, type MouseEvent, type PointerEvent, type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { LiquidGlass } from "simple-liquid-glass";
@@ -262,10 +262,19 @@ export const songActions = (track: Track): Item[] => [
   !!track.video && { label: "Open in YouTube Music", icon: "share", run: () => void system.share(track.video!.id) },
 ];
 
+/** Songs can be dropped on a playlist at the left. */
+export const carried = "application/x-musyca-song";
+const carry = (song: Track) => (event: DragEvent<HTMLElement>) => {
+  event.dataTransfer.setData(carried, JSON.stringify(song));
+  event.dataTransfer.effectAllowed = "copy";
+  const sleeve = event.currentTarget.querySelector(".sleeve");
+  if (sleeve) event.dataTransfer.setDragImage(sleeve, 21, 21);
+};
+
 export function Row({ song, onPlay, trailing, menu, note }: { song: Track; onPlay: () => void; trailing?: ReactNode; menu: () => Item[]; note?: ReactNode }) {
   const current = app.current?.key === song.key;
   return (
-    <div className={"row" + (current ? " current" : "")} onContextMenu={contextMenu(menu)}>
+    <div className={"row" + (current ? " current" : "")} draggable onDragStart={carry(song)} onContextMenu={contextMenu(menu)}>
       <div className="line">
         <Button className="song" onClick={onPlay}>
           <span className="sleeve"><Cover track={song} size={42} />{current && <span className="now"><Icon name={app.playing ? "wave" : "pause"} size={19} weight={2.6} /></span>}</span>

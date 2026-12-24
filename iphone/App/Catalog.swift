@@ -72,3 +72,77 @@ enum Catalog {
     return try JSONSerialization.jsonObject(with: body)
   }
 }
+
+extension Catalog {
+  static func neighbours(of video: Video) async throws -> [Video] {
+    let root = try await catalog(
+      "next", fields: ["videoId": video.id, "playlistId": "RDAMVM" + video.id, "isAudioOnly": true])
+    var tracks: [Video] = []
+    var seen: Set<String> = [video.id]
+    func visit(_ node: Any) {
+      if let array = node as? [Any] {
+        array.forEach(visit)
+        return
+      }
+      guard let object = node as? Object else { return }
+      guard let row = object["playlistPanelVideoRenderer"] as? Object else {
+        object.values.forEach(visit)
+        return
+      }
+      func value(_ field: String) -> String? {
+        let item = row[field] as? Object
+        return (item?["runs"] as? [Object])?.first?["text"] as? String ?? item?["simpleText"]
+          as? String
+      }
+      guard let id = row["videoId"] as? String,
+        id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil,
+        let title = value("title"), let artist = value("shortBylineText"),
+        let length = value("lengthText"),
+        seen.insert(id).inserted
+      else { return }
+      let images = (row["thumbnail"] as? Object)?["thumbnails"] as? [Object]
+      let art = (images?.last?["url"] as? String).flatMap(URL.init(string:))
+      tracks.append(Video(id: id, title: title, artist: artist, art: art, length: length))
+    }
+    visit(root)
+    return tracks
+  }
+
+  static func find(_ text: String) async throws -> [Video] {
+    let root = try await catalog(
+      "search", fields: ["query": text, "params": "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"])
+    var videos: [Video] = []
+    func visit(_ node: Any) {
+      if let array = node as? [Any] {
+        array.forEach(visit)
+        return
+      }
+      guard let obj = node as? Object else { return }
+      guard let row = obj["musicResponsiveListItemRenderer"] as? Object else {
+        obj.values.forEach(visit)
+        return
+      }
+      guard let id = (row["playlistItemData"] as? Object)?["videoId"] as? String,
+        id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil,
+        !videos.contains(where: { $0.id == id }),
+        let columns = row["flexColumns"] as? [Object], columns.count >= 2
+      else { return }
+      func runs(_ idx: Int) -> [String] {
+        let col = columns[idx]["musicResponsiveListItemFlexColumnRenderer"] as? Object
+        let runs = (col?["text"] as? Object)?["runs"] as? [Object]
+        return runs?.compactMap { $0["text"] as? String } ?? []
+      }
+      let thumb = (row["thumbnail"] as? Object)?["musicThumbnailRenderer"] as? Object
+      let images = (thumb?["thumbnail"] as? Object)?["thumbnails"] as? [Object]
+      let art = (images?.last?["url"] as? String).flatMap(URL.init(string:))
+      let meta = runs(1)
+      guard let title = runs(0).first else { return }
+      videos.append(
+        Video(
+          id: id, title: title, artist: meta.first ?? "YouTube Music", art: art,
+          length: meta.last?.contains(":") == true ? meta.last! : ""))
+    }
+    visit(root)
+    return videos
+  }
+}

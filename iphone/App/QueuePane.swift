@@ -149,6 +149,7 @@ struct QueueStack: View {
     }
     .padding(.leading, first ? 11 : 1).padding(.trailing, first ? 1 : 0)
     .frame(height: first ? 74 : 62)
+    .songDrag(song)
     .background {
       if first {
         let capsule = RoundedRectangle(cornerRadius: 21, style: .continuous)

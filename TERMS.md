@@ -27,16 +27,18 @@ Musyca has no accounts, no ads, no statistics and no crash reports. Nothing is s
 make it, and it never asks you to sign in to YouTube.
 
 **Stays on your device:** your files, playlists, favourites, history, settings, and what Discover learns
-from what you play and skip.
+from what you play and skip. The playlists made for you are worked out on your device as well.
 
 **Leaves your device:**
 
 | What | Where it goes | How to avoid it |
 |---|---|---|
 | Searches, songs you play from Search or Discover, the songs Discover starts from, and their pictures | YouTube and Google, as a guest. They see your internet address, as with any website. [Google's privacy policy](https://policies.google.com/privacy) applies. | Play only your own files |
+| The songs that playlists made for you start from, the names you type for a new playlist, and songs of a playlist you open, to find songs that fit | YouTube and Google, in the same way | Heart nothing, and make no playlists |
 | The title and artist of the song that is playing, to find its lyrics | [LRCLIB](https://lrclib.net) | None yet |
 | Which videos to play, if you connect a TV | The TV, and YouTube, which carries the commands between the two. YouTube shows its own ads there | Don't connect one |
-| Your queue, favourites and playlists, if you pair a home server | The computer at home that you paired, and nobody else | Don't pair one |
+| Your queue, favourites, playlists and the name of your device, if you join a home server | The computer at home that you joined, and nobody else | Don't join one |
+| A question to your own network whether a home server is there | Devices in your network | On phones and Mac, deny access to the local network |
 
 Downloading Musyca from GitHub is covered by
 [GitHub's privacy statement](https://docs.github.com/privacy).

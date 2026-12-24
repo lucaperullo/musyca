@@ -24,6 +24,7 @@ class Panel extends FrameLayout {
     GlassSlider volume;
     boolean adjusting,remoteLayout;
     TV shownTV;
+    boolean shownFetching;
     void volumeChanged(){
         if(volume!=null&&p.remote&&!adjusting&&a.speakers.status!=null)
             volume.setProgress((int)Math.round(100*a.speakers.status.optDouble("gain",1)));
@@ -57,7 +58,7 @@ class Panel extends FrameLayout {
         if(timeline!=null){timeline.previous=-1;timeline.invalidate();}
         if(content!=null)content.invalidate();
         volumeChanged();
-        if(!Objects.equals(current,p.song)||remoteLayout!=p.remote||shownTV!=p.tv||mode==1&&lyrics!=p.lyrics){refresh();return;}
+        if(!Objects.equals(current,p.song)||remoteLayout!=p.remote||shownTV!=p.tv||shownFetching!=p.fetching||mode==1&&lyrics!=p.lyrics){refresh();return;}
         current=p.song;
         if(current==null)return;
         if(playing!=p.playing||loading!=p.loading){
@@ -95,7 +96,7 @@ class Panel extends FrameLayout {
     }
     String note(){return p.loopA>=0?"↻  Stop loop":"≋   "+p.lyricNote;}
     void refresh(){
-        removeAllViews();remoteLayout=p.remote;shownTV=p.tv;content=null;upcoming=null;current=p.song;if(current==null)return;playing=p.playing;loading=p.loading;lyrics=p.lyrics;timing=null;
+        removeAllViews();remoteLayout=p.remote;shownTV=p.tv;shownFetching=p.fetching;content=null;upcoming=null;current=p.song;if(current==null)return;playing=p.playing;loading=p.loading;lyrics=p.lyrics;timing=null;
         setBackgroundColor(0xff09090c);
         View wash=a.at(this,new View(a),0,top,w,h);
         Design.continuous(wash,a.dp(34),true);
@@ -154,10 +155,17 @@ class Panel extends FrameLayout {
         ImageView lyricsButton=a.at(this,a.button("Karaoke",R.drawable.ic_message_square_quote,UI.WHITE,10,()->mode(mode==1?0:1)),side,bottom-48,46,46);
         ImageView queueButton=a.at(this,a.button("Queue",R.drawable.ic_list_music,UI.WHITE,10,()->mode(mode==2?0:2)),w-side-46,bottom-48,46,46);
         if(mode!=0)(mode==1?lyricsButton:queueButton).setBackground(UI.shape(0x34ffffff,a.dp(14),0));
-        LinearLayout output=a.at(this,a.tap(a.box(true),a::route),w/2-46,bottom-53,92,56);
+        // While the home plays, the sound can be taken off it from right beside the output.
+        int named=Math.max(80,Math.min(122,w-2*side-200)),left=w/2-(named+100)/2;
+        LinearLayout output=a.at(this,a.tap(a.box(true),a::route),p.remote?left:w/2-46,bottom-53,p.remote?named:92,56);
+        if(p.remote){
+            TextView here=a.at(this,a.tap(a.label(p.fetching?"Fetching…":"Play here",13,UI.WHITE),p::playHere),left+named+8,bottom-53,92,56);
+            here.setBackground(UI.shape(0x46ffffff,a.dp(29),0));here.setTag("optical");here.setEnabled(!p.fetching);
+        }
         output.setGravity(Gravity.CENTER);output.setBackground(UI.shape(0x46ffffff,a.dp(29),0));output.setTag("optical");
-        a.add(output,a.icon(p.tv!=null?R.drawable.ic_tv:p.remote?R.drawable.ic_laptop:R.drawable.ic_smartphone,UI.WHITE,0),17,17);
-        a.gap(output,5);a.add(output,a.label(p.tv!=null?"TV":p.remote?"Laptop":"Phone",13,UI.WHITE),-2,-1);
+        a.add(output,a.icon(p.tv!=null?R.drawable.ic_tv:p.remote?R.drawable.ic_speaker:R.drawable.ic_smartphone,UI.WHITE,0),17,17);
+        TextView where=a.label(p.tv!=null?"TV":p.remote?a.db.prefs.getString("homeName","Home"):"Phone",13,UI.WHITE);where.setMaxWidth(a.dp(named-38));
+        a.gap(output,5);a.add(output,where,-2,-1);
     }
     Upcoming upcoming;
     void queue(int y,int height){

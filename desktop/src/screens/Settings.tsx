@@ -12,8 +12,6 @@ const sections: { id: Section; label: string; icon: IconName; colour: string }[]
   { id: "keys", label: "Shortcuts", icon: "keys", colour: "#8e8e93" }, { id: "about", label: "About", icon: "info", colour: "#af52de" },
 ];
 let last: Section = "look";
-/** The page Settings opens at. */
-export const settingsAt = (section: Section) => { last = section; };
 
 const Badge = ({ icon, colour }: { icon: IconName; colour: string }) => <i className="badge" style={{ background: `linear-gradient(color-mix(in srgb, ${colour}, white 18%), ${colour})` }}><Icon name={icon} size={15} weight={2.4} /></i>;
 const Link = ({ to, children }: { to: string; children: string }) => <a href={to} target="_blank" rel="noreferrer">{children}</a>;
@@ -105,14 +103,19 @@ function Television() {
 }
 
 function Home() {
-  const { home, online: near, room, current, shared, route, device, roomBusy } = useApp(), [code, setCode] = useState(""), [trying, setTrying] = useState(false), [fault, setFault] = useState("");
+  const { home, homes, joining, online: near, room, current, shared, route, device, roomBusy } = useApp(), [code, setCode] = useState(""), [trying, setTrying] = useState(false), [fault, setFault] = useState("");
   const pair = async () => {
     setTrying(true);
     setFault("");
     try { await app.pair(code); setCode(""); } catch (error) { setFault(String((error as Error).message).replace(/^.*?Error: /, "")); }
     setTrying(false);
   };
+  const around = homes.length > 0 && <section className="panel homes">{homes.map((it) => (
+    <Line key={it.id} label={it.name} detail={it.open ? "In this network. Share its queue and speakers" : "In this network. Needs its setup code"}>
+      {it.open && <Button className="pill pink slim" disabled={!!joining} onClick={() => void app.join(it)}>{joining === it.id ? "Joining…" : "Join"}</Button>}
+    </Line>))}</section>;
   if (!home) return <>
+    {around}
     <div className="hero"><i><Icon name="speakers" size={34} /></i><h2>One queue for the whole house</h2><p>Musyca works on its own. If you like, run Musyca Home on a computer that stays on, and everyone at home can add songs and hear them on the same speakers.</p></div>
     <form className="join" onSubmit={(event) => { event.preventDefault(); void pair(); }}>
       <input type="password" placeholder="Setup code" aria-label="Setup code" autoComplete="off" value={code} onChange={(event) => setCode(event.target.value)} />
@@ -182,8 +185,8 @@ const About = () => <div className="about">
 
 const pages: Record<Section, () => ReactNode> = { look: Look, sound: Sound, tv: Television, home: Home, library: Library, keys: Keys, about: About };
 
-export function Settings() {
-  const [section, setSection] = useState(last), [mark, setMark] = useState({ top: 0, height: 0 }), menu = useRef<HTMLElement>(null), Page = pages[section], at = sections.findIndex((it) => it.id === section);
+export function Settings({ at: first }: { at?: string }) {
+  const [section, setSection] = useState<Section>((first as Section) ?? last), [mark, setMark] = useState({ top: 0, height: 0 }), menu = useRef<HTMLElement>(null), Page = pages[section], at = sections.findIndex((it) => it.id === section);
   useLayoutEffect(() => { const chosen = menu.current!.querySelector<HTMLElement>("[aria-current]")!; setMark({ top: chosen.offsetTop, height: chosen.offsetHeight }); }, [section]);
   const go = (id: Section) => { last = id; setSection(id); };
   return (

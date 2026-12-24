@@ -17,7 +17,7 @@ public class Main extends UI {
     float lensCenter=-1,lensLift;
     long pressedTabAt;
     Glass shell;LiquidRoot root;ScrollView scroll;
-    LinearLayout body,results;HorizontalScrollView shelf;
+    LinearLayout body,results;HorizontalScrollView shelf,madeShelf;
     Panel panel;
     Speakers speakers;
     Alerts alerts;
@@ -43,7 +43,11 @@ public class Main extends UI {
             player.hearts.remoteChange=(song,added)->{
                 if(alerts.enabled("sharedNotices"))alerts.show(added?"New shared favourite":"Removed from Favourites",song.title,song,R.drawable.ic_heart_fill,null,null);
             };
-            player.room.visible(visible);update();sync(false);
+            player.homesChanged=Main.this::homesChanged;player.homeReached=()->sync(false);player.madeChanged=Main.this::madeChanged;
+            player.joinedHome=Main.this::joined;player.asksCode=Main.this::askHomeCode;player.tookHere=Main.this::tookHere;
+            player.homeStays=Main.this::stays;player.homeLost=Main.this::showLost;
+            began=SystemClock.elapsedRealtime();handler.postDelayed(Main.this::makeMixes,20000);
+            player.room.visible(visible);update();sync(false);homesChanged();
         }
         public void onServiceDisconnected(ComponentName n){player=null;}
     };
@@ -76,10 +80,10 @@ public class Main extends UI {
         else if(tab!=0)showTab(0);else moveTaskToBack(true);
     }
     protected void onDestroy(){
-        if(player!=null){player.trip.onChange=null;player.notifyUI=null;player.speakerListener=null;player.hearts.onChange=null;player.hearts.remoteChange=null;player.alert=null;player.warn=null;}handler.removeCallbacksAndMessages(null);if(connected)unbindService(connection);super.onDestroy();
+        if(player!=null){player.trip.onChange=null;player.notifyUI=null;player.speakerListener=null;player.hearts.onChange=null;player.hearts.remoteChange=null;player.alert=null;player.warn=null;player.homesChanged=player.homeReached=player.madeChanged=player.tookHere=player.homeStays=player.homeLost=null;player.joinedHome=null;player.asksCode=null;}handler.removeCallbacksAndMessages(null);if(connected)unbindService(connection);super.onDestroy();
     }
     final Runnable refresh=new Runnable(){public void run(){if(db!=null&&db.paired())sync(false);handler.postDelayed(this,20000);}};
-    protected void onResume(){super.onResume();visible=true;if(player!=null)player.room.visible(true);if(feed!=null)feed.maybeLoad();handler.post(monitor);handler.postDelayed(refresh,15000);}
+    protected void onResume(){super.onResume();visible=true;if(player!=null)player.room.visible(true);if(feed!=null)feed.maybeLoad();handler.post(monitor);handler.postDelayed(refresh,15000);handler.post(offer);if(tab==0)makeMixes();showLost();}
     protected void onPause(){visible=false;if(player!=null)player.room.visible(false);handler.removeCallbacks(monitor);handler.removeCallbacks(refresh);super.onPause();}
     Song drawnSong;
     boolean drawnPlaying,drawnOnline;
@@ -97,7 +101,7 @@ public class Main extends UI {
     }
     void sync(boolean manual){
         if(!db.paired()||db.syncing)return;
-        db.syncing=true;int version=db.version;
+        db.syncing=true;int version=db.version,era=db.era;
         JSONArray changes=new JSONArray();for(Mix m:db.mixes)if(db.dirty.contains(m.id))changes.put(m.json());
         JSONObject req=Store.obj("changes",changes,"deleted",new JSONArray(db.deleted));
         List<Song> local=new ArrayList<>(db.files);
@@ -108,6 +112,7 @@ public class Main extends UI {
                 List<Song> files=Song.read(new JSONArray(db.home("songs",null,null)));
                 List<Mix> lists=Mix.read(new JSONArray(db.home("playlists",req,null)));
                 runOnUiThread(()->{
+                    if(era!=db.era)return;
                     boolean needs=!db.online||files.size()!=db.files.size()||!uploaded.isEmpty()||!files.containsAll(db.files);
                     db.online=true;db.syncing=false;
                     for(Song s:db.files)if(!files.contains(s)&&db.file(s).exists()){if(uploaded.contains(s.key))s.pending=false;files.add(s);}
@@ -117,7 +122,7 @@ public class Main extends UI {
                         if(!diff)for(int i=0;i<lists.size();i++)if(!lists.get(i).json().toString().equals(db.mixes.get(i).json().toString())){diff=true;break;}
                         if(diff&&picking==null){
                             db.mixes.clear();db.mixes.addAll(lists);
-                            if(detail!=null)detail=lists.stream().filter(m->m.id.equals(detail.id)).findFirst().orElse(null);
+                            if(detail!=null&&!(detail instanceof Store.Made))detail=lists.stream().filter(m->m.id.equals(detail.id)).findFirst().orElse(null);
                             needs=true;
                         }
                         db.dirty.clear();db.deleted.clear();
@@ -126,6 +131,7 @@ public class Main extends UI {
                     if(db.version!=version)sync(false);
                 });
             }catch(Exception e){runOnUiThread(()->{
+                if(era!=db.era)return;
                 boolean was=db.online;db.syncing=false;db.online=player!=null&&player.room.recent();if(manual)toast("Connection failed · "+e.getMessage());
                 if(was&&tab==0&&!expanded)render(false);
             });}
@@ -136,26 +142,27 @@ public class Main extends UI {
         requestID++;detail=null;tab=value;query="";found.clear();shows.clear();show=null;filter=0;render(true);
         if(tab==3&&player!=null)Engine.ahead(player,null);
         if(tab==1&&suggestions.isEmpty()&&!loading)radio();
+        if(tab==0)makeMixes();
     }
     void render(boolean reset){
         if(db==null||sw==0||isDestroyed())return;
-        int y=reset||scroll==null?0:scroll.getScrollY(),xx=reset||shelf==null?0:shelf.getScrollX();
+        int y=reset||scroll==null?0:scroll.getScrollY(),xx=reset||shelf==null?0:shelf.getScrollX(),xm=reset||madeShelf==null?0:madeShelf.getScrollX();
         DiscoveryList oldFeed=feed;
         feed=null;
         scroll=new ScrollView(this);scrollRate(scroll);scroll.setVerticalScrollBarEnabled(false);
         body=box(false);body.setPadding(dp(20),dp(Math.max(top+8,Math.round(sh*.075f))),dp(20),dp(bottom+(player.song==null?112:186)));
-        scroll.addView(body);shelf=null;
+        scroll.addView(body);shelf=madeShelf=null;
         List<Song> source=detail!=null?detail.songs:tab==0?db.files:tab==1?suggestions:tab==2?db.hearts:db.recent;
         if(tab!=1||detail!=null)Design.wash(this,db,scroll,source.isEmpty()?null:source.get(0),false);
         if(detail!=null)playlist();else{
             LinearLayout header=add(body,box(true),-1,50);
-            add(header,text(picking!=null?"Add songs":tabs[tab],34,WHITE,735),0,-1);
+            // A narrow phone with several buttons gets a smaller title, not a cut one.
+            add(header,text(picking!=null?"Add songs":tabs[tab],34,WHITE,735),0,-1).setAutoSizeTextTypeUniformWithConfiguration(24,34,1,android.util.TypedValue.COMPLEX_UNIT_SP);
             if(tab==0){
-                add(header,circle("Settings",R.drawable.ic_settings,false,this::settings),44,44);gap(header,10);
-                add(header,circle("Import music",R.drawable.ic_plus,true,()->choose(11)),44,44);
+                add(header,circle("Import music",R.drawable.ic_plus,true,()->choose(11)),44,44);gear(header);
                 library();
             }else if(tab==1){
-                add(header,circle("Refresh mix",R.drawable.ic_rotate_cw,false,this::radio),44,44);gap(header,21);
+                add(header,circle("Refresh mix",R.drawable.ic_rotate_cw,false,this::radio),44,44);gap(header,10);
                 add(header,circle("Tune mix",R.drawable.ic_sliders_horizontal,wide,()->menu("Tune mix",i->{
                     if(i==0)wide=!wide;
                     else if(i==1){db.hidden.clear();db.save();}
@@ -168,6 +175,7 @@ public class Main extends UI {
                     radio();
                 },wide?"All artists":"New artists only","Restore hidden songs","Reset discovery learning",
                     continuous()?"Turn off continuous feed":"Turn on continuous feed")),44,44);
+                gear(header);
                 discover();
                 scroll.removeView(body);
                 scroll=null;
@@ -183,6 +191,7 @@ public class Main extends UI {
                     findFavourites=!findFavourites;query="";render(false);
                 }),44,44);gap(header,10);
                 add(header,circle("Sort",R.drawable.ic_list_filter,false,()->menu("Favourites",i->{sort=i;render(true);},"Recently added","Title","Artist","On this phone")),44,44);
+                gear(header);
                 if(findFavourites){gap(body,11);searchBox("Find in Favourites");}
                 else{
                     FrameLayout albums=add(body,new FrameLayout(this),-1,172);
@@ -199,15 +208,16 @@ public class Main extends UI {
             }else if(show!=null&&picking==null){body.removeView(header);showPage();
             }else{
                 if(picking!=null)add(header,tap(label("Done",16,PINK),this::back),58,44);
+                gear(header);
                 gap(body,14);searchBox(picking!=null?"Library or YouTube Music":talk()?"Shows or episodes on YouTube Music":"Songs or artists on YouTube Music");resultsView();
             }
         }
         shell.install(scroll,dock());
-        ScrollView target=scroll;HorizontalScrollView row=shelf;
+        ScrollView target=scroll;HorizontalScrollView row=shelf,made=madeShelf;
         target.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener(){
             public boolean onPreDraw(){
                 if(target.getViewTreeObserver().isAlive())target.getViewTreeObserver().removeOnPreDrawListener(this);
-                if(scroll==target){target.scrollTo(0,y);if(row!=null)row.scrollTo(xx,0);}
+                if(scroll==target){target.scrollTo(0,y);if(row!=null)row.scrollTo(xx,0);if(made!=null)made.scrollTo(xm,0);}
                 return true;
             }
         });
@@ -233,13 +243,42 @@ public class Main extends UI {
         add(l,new TabLens(this),-1,62);
         return l;
     }
+    /** Settings: at the top right of every tab, always in the same spot */
+    void gear(LinearLayout header){
+        gap(header,10);add(header,circle("Settings",R.drawable.ic_settings,false,this::settings),44,44);
+    }
     void library(){
-        LinearLayout route=add(body,tap(box(true),this::route),-1,32);
+        LinearLayout output=add(body,box(true),-1,32);
+        LinearLayout route=add(output,tap(box(true),this::route),-2,32);
         add(route,text("●",10,db.online?0xff30dfce:GREY,500),14,-1);
-        add(route,text(player.tv!=null?player.tv.name:player.route==1||!db.online?"This phone":"Laptop speakers",13,GREY,500),-2,-1);
+        // A song that is here, such as a file only this phone has, plays here whatever output is chosen.
+        boolean here=player.route==1||!db.online||player.song!=null&&!player.remote;
+        add(route,text(player.tv!=null?player.tv.name:here?"This phone":db.prefs.getString("homeName","Laptop speakers"),13,GREY,500),-2,-1);
         add(route,icon(R.drawable.ic_chevron_down,GREY,5),25,25);
+        List<Nearby.Home> near=player.near();drawnHomes=drawing(near);
+        if(!near.isEmpty()){
+            Nearby.Home home=near.get(0);gap(output,8);
+            TextView join=add(output,tap(label(player.joining!=null?"Joining…":"Join "+home.name,13,PINK),()->join(home)),-2,30);
+            join.setMaxWidth(dp(Math.max(100,sw-190)));pad(join,13,0);join.setBackground(shape(SOFT,dp(16),0));
+        }
+        if(player.remote){
+            gap(output,8);TextView back=add(output,tap(label(player.fetching?"Fetching…":"Play here",13,WHITE),player::playHere),-2,30);
+            pad(back,13,0);back.setBackground(shape(SOFT,dp(16),0));
+        }
         if(db.online){gap(body,6);speakers.attach(body);}
         gap(body,db.online?15:13);
+        if(!db.made.isEmpty()&&(!db.hearts.isEmpty()||!db.plays.isEmpty())){
+            add(body,text("Made for you",23,WHITE,700),-1,48);gap(body,11);
+            LinearLayout cards=horizontal();madeShelf=shelf;shelf=null;
+            List<Song> faces=faces();
+            for(int i=0;i<db.made.size();i++){
+                Store.Made m=db.made.get(i);
+                LinearLayout card=add(cards,tap(box(false),()->{detail=m;render(true);}),162,-2,0,0,14,0);card.setContentDescription(m.name+". "+m.detail);
+                add(card,record(m,faces.get(i),162),162,162);gap(card,8);
+                TextView why=add(card,text(m.detail,12,GREY,420),-1,-2,0,2,0,0);why.setSingleLine(false);why.setMaxLines(2);
+            }
+            gap(body,19);
+        }
         LinearLayout title=add(body,box(true),-1,48);
         add(title,tap(text("Playlists  ›",23,WHITE,700),this::listMenu),0,-1);
         add(title,tintButton(tap(label("＋ New",15,PINK),()->editName(null,List.of())),0),72,50);
@@ -486,8 +525,9 @@ public class Main extends UI {
         });
     }
     void showPage(){
-        LinearLayout line=add(body,box(true),-1,45);
+        LinearLayout line=add(body,box(true),-1,50);
         add(line,circle("Back",R.drawable.ic_chevron_left,false,this::back),43,43);
+        add(line,new Space(this),0,1);gear(line);
         LinearLayout head=add(body,box(false),-1,-2);head.setGravity(Gravity.CENTER_HORIZONTAL);
         add(head,cover(show.face(),18),184,184,0,6,0,15);
         TextView name=add(head,label(show.name,25,WHITE),-1,-2);name.setSingleLine(false);name.setMaxLines(3);
@@ -654,40 +694,112 @@ public class Main extends UI {
         menu("Playlists",names,i->{if(i==0)editName(null,List.of());else{detail=db.mixes.get(i-1);render(true);}});
     }
     void playlist(){
-        Mix m=detail;
-        LinearLayout line=add(body,box(true),-1,45);
+        Mix m=detail;boolean own=!(m instanceof Store.Made);
+        LinearLayout line=add(body,box(true),-1,50);
         add(line,circle("Back",R.drawable.ic_chevron_left,false,this::back),43,43);
         add(line,new Space(this),0,1);
-        add(line,circle("Add songs",R.drawable.ic_plus,false,()->addSongs(m)),43,43);gap(line,10);
-        add(line,circle("Playlist options",R.drawable.ic_ellipsis,false,()->options(m)),43,43);
+        if(own){
+            add(line,circle("Add songs",R.drawable.ic_plus,false,()->addSongs(m)),43,43);gap(line,10);
+            add(line,circle("Playlist options",R.drawable.ic_ellipsis,false,()->options(m)),43,43);
+        }
+        gear(line);
         LinearLayout cover=add(body,box(false),-1,-2);cover.setGravity(Gravity.CENTER_HORIZONTAL);
-        add(cover,mosaic(m,184),184,184,0,6,0,15);
+        int shelved=db.made.indexOf(m);
+        add(cover,shelved<0?mosaic(m,184):record(m,faces().get(shelved),200),shelved<0?184:200,shelved<0?184:200,0,6,0,15);
         add(cover,label(m.name,27,WHITE),-1,38);
         if(!m.detail.isEmpty()){TextView t=add(cover,label(m.detail,14,GREY),-1,-2,7,5,7,5);t.setSingleLine(false);}
         add(cover,label(summary(m),13,GREY),-1,27);gap(body,11);
         if(db.online&&!m.songs.isEmpty()&&m.songs.size()<=100)
             add(body,tintButton(tap(label("＋  Add playlist to home queue",15,PINK),()->speakers.add(m.songs,false)),1),-1,40,18,0,18,0);
         if(!m.songs.isEmpty())actions(body,m.songs);
+        if(!own){
+            LinearLayout more=add(body,box(true),-1,44,0,0,0,10);
+            for(int i=0;i<2;i++){
+                boolean again=i==1;
+                TextView t=add(more,tap(label(!again?"Keep":player.making?"Finding songs…":"New songs",15,PINK),()->{if(again)Maker.make(player,m.id);else keep(m);}),0,44);
+                t.setBackground(shape(SOFT,dp(22),0));t.setEnabled(!again||!player.making);
+                if(!again)gap(more,12);
+            }
+        }
         if(!m.picks.isEmpty()){
             LinearLayout strip=add(body,box(true),-1,43);
             add(strip,text("✦  "+m.picks.size()+" discoveries",14,WHITE,500),0,-1);
             add(strip,tap(label("Play discoveries",14,PINK),()->{List<Song> picks=new ArrayList<>();for(Song s:m.songs)if(m.picks.contains(s.key))picks.add(s);if(!picks.isEmpty())play(picks,0);}),-2,-1);
         }
-        songs(body,m.songs,false);add(body,tap(label("⊕  Add songs",17,PINK),()->addSongs(m)),-1,56);
+        songs(body,m.songs,false);
+        if(own){add(body,tap(label("⊕  Add songs",17,PINK),()->addSongs(m)),-1,56);goesWell(m);}
+    }
+    /** A made playlist looks like one large record, with its name on it */
+    View record(Mix m,Song face,int size){
+        FrameLayout f=new FrameLayout(this);f.addView(cover(face,16),new FrameLayout.LayoutParams(-1,-1));
+        for(int i=0;i<2;i++){
+            android.graphics.drawable.GradientDrawable shade=i==0?
+                new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,new int[]{0x4dff5f50,0x42c0148f}):
+                new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0,0x4d14060e,0xd614060e});
+            if(i==1)shade.setColors(new int[]{0,0x4d14060e,0xd614060e},new float[]{.34f,.56f,1});
+            shade.setCornerRadius(dp(16));View layer=new View(this);layer.setBackground(shade);f.addView(layer,new FrameLayout.LayoutParams(-1,-1));
+        }
+        TextView name=text(m.name,size*.105f,WHITE,720);name.setSingleLine(false);name.setMaxLines(3);
+        FrameLayout.LayoutParams at=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);int edge=dp(size*.08f);at.setMargins(edge,0,edge,edge);f.addView(name,at);
+        return f;
+    }
+    /** The picture of each made playlist, all of them different */
+    List<Song> faces(){
+        List<List<Song>> all=new ArrayList<>();for(Store.Made m:db.made)all.add(m.songs);
+        return Mixes.covers(all,s->s.art.isEmpty()?s.key:s.art);
+    }
+    void keep(Mix made){
+        Mix list=new Mix(made.name);list.songs.addAll(made.songs);save(list);
+        alerts.show("Kept as a playlist",list.name,list.songs.isEmpty()?null:list.songs.get(0),R.drawable.ic_check,null,null);
+    }
+
+    // Goes well with this
+    static final class Well{final List<Song> pool=new ArrayList<>();boolean loading,asked;}
+    final Map<String,Well> wells=new HashMap<>();
+    void goesWell(Mix m){
+        if(m.songs.isEmpty())return;
+        Well well=wells.computeIfAbsent(m.id,k->new Well());
+        Set<String> out=new HashSet<>(db.hidden);for(Song s:m.songs)out.add(s.key);
+        List<Song> five=Mixes.pick(well.pool,out,5);
+        if(five.isEmpty()&&!well.asked)findMore(m,well);
+        add(body,text("Goes well with this",21,WHITE,700),-1,40,0,10,0,0);
+        for(Song s:five){
+            Runnable take=()->{if(!m.songs.contains(s)){m.songs.add(s);save(m);render(false);}};
+            LinearLayout row=add(body,tap(box(true),take),-1,66);
+            add(row,cover(s,10),50,50);gap(row,13);
+            LinearLayout words=add(row,box(false),0,-2);
+            add(words,text(s.title,16.5f,WHITE,530),-1,23);add(words,text(s.artist,14,GREY,400),-1,21);
+            add(row,button("Add "+s.title,R.drawable.ic_plus,PINK,11,take),44,44);
+        }
+        if(well.loading)empty(body,"Finding songs…","",null);
+        else add(body,tap(label("Others",15,PINK),()->{well.pool.removeAll(five);if(Mixes.pick(well.pool,out,1).isEmpty())well.asked=false;render(false);}),-1,48);
+    }
+    /** Stations of three of its songs, picked at random */
+    void findMore(Mix m,Well well){
+        List<Song> seeds=new ArrayList<>(m.songs);seeds.removeIf(s->s.podcast);Collections.shuffle(seeds);
+        if(seeds.isEmpty()){well.asked=true;return;}
+        List<Song> three=new ArrayList<>(seeds.subList(0,Math.min(3,seeds.size())));
+        well.asked=well.loading=true;well.pool.clear();
+        DiscoveryTaste taste=new DiscoveryTaste(db);Set<String> hidden=new HashSet<>(db.hidden);
+        List<Song> known=new ArrayList<>(db.hearts);known.addAll(db.files);known.addAll(m.songs);
+        Store.io.execute(()->{
+            List<Song> found=taste.ordered(three,Maker.stations(three),known,hidden);
+            runOnUiThread(()->{well.loading=false;well.pool.addAll(found);if(detail==m&&!expanded&&!isDestroyed())render(false);});
+        });
     }
     void save(Mix m){db.edit(m,false);sync(false);}
     void addSongs(Mix m){picking=m;showTab(3);}
     void editName(Mix m,List<Song> initial){
+        if(m==null){new NewPlaylist(this,initial);return;}
         LinearLayout fields=box(false);pad(fields,22,10);
         EditText name=add(fields,new EditText(this),-1,-2);name.setSingleLine();name.setHint("Playlist name");name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(80)});
         EditText description=add(fields,new EditText(this),-1,-2);description.setHint("Description");description.setFilters(new InputFilter[]{new InputFilter.LengthFilter(280)});
-        if(m!=null){name.setText(m.name);description.setText(m.detail);}
-        new AlertDialog.Builder(this).setTitle(m==null?"New playlist":"Edit playlist").setView(fields).setNegativeButton("Cancel",null)
-            .setPositiveButton(m==null?"Create":"Save",(d,k)->{
+        name.setText(m.name);description.setText(m.detail);
+        new AlertDialog.Builder(this).setTitle("Edit playlist").setView(fields).setNegativeButton("Cancel",null)
+            .setPositiveButton("Save",(d,k)->{
                 String n=name.getText().toString().trim();if(n.isEmpty()){toast("Enter a name");return;}
-                Mix list=m==null?new Mix(n):m;list.name=n;list.detail=description.getText().toString();
-                if(m==null)list.songs.addAll(initial);save(list);
-                if(m==null&&list.songs.isEmpty())addSongs(list);else{toast("Playlist saved");render(false);}
+                m.name=n;m.detail=description.getText().toString();save(m);
+                toast("Playlist saved");render(false);
             }).show();
     }
     void options(Mix m){
@@ -717,7 +829,7 @@ public class Main extends UI {
         if(db.online&&(s.online()||!db.live(s).remote.isEmpty())){a.add("Add to home queue");a.add("Play next at home");}
         if(!s.online()&&!db.file(s).exists())a.add("Save on this phone");
         if(tab==1&&!expanded){a.add("More like this");a.add("Not for me");}
-        if(detail!=null&&detail.songs.contains(s)&&!expanded){a.add("Move up");a.add("Move down");a.add("Remove from playlist");}
+        if(detail!=null&&!(detail instanceof Store.Made)&&detail.songs.contains(s)&&!expanded){a.add("Move up");a.add("Move down");a.add("Remove from playlist");}
         if(expanded){a.add("Find a line");a.add("Import timed lyrics");a.add("Sleep timer");a.add("Stop playback");}
         menu(s.title,a,i->{
             String item=a.get(i);
@@ -729,7 +841,7 @@ public class Main extends UI {
                 case "Play next at home":speakers.add(List.of(s),true);break;
                 case "Save on this phone":download(s);break;
                 case "More like this":DiscoveryTaste.learn(db,s,DiscoveryTaste.Signal.MORE);focusSong=s;radio();break;
-                case "Not for me":DiscoveryTaste.learn(db,s,DiscoveryTaste.Signal.HIDE);db.hidden.add(s.key);db.save();render(false);break;
+                case "Not for me":DiscoveryTaste.learn(db,s,DiscoveryTaste.Signal.HIDE);db.hidden.add(s.key);db.save();for(Store.Made made:db.made)made.songs.remove(s);db.saveMade();render(false);break;
                 case "Find a line":panel.findLine();break;
                 case "Import timed lyrics":choose(12);break;
                 case "Sleep timer":panel.sleep();break;
@@ -741,6 +853,92 @@ public class Main extends UI {
                     save(detail);render(false);
             }
         });
+    }
+    // ---- A home that is there
+    /** What the button for joining shows: the homes, and the one being joined */
+    String drawnHomes="";
+    private String drawing(List<Nearby.Home> homes){return names(homes)+(player.joining==null?"":player.joining.id);}
+    static String names(List<Nearby.Home> homes){StringBuilder b=new StringBuilder();for(Nearby.Home h:homes)b.append(h.id).append(h.name).append(h.open);return b.toString();}
+    final Runnable offer=this::offerHome;
+    /** Said once per start, and three times in all for each home */
+    void offerHome(){
+        if(player==null||player.offered||!visible||isDestroyed())return;
+        ViewGroup content=findViewById(android.R.id.content);
+        for(int i=0;i<content.getChildCount();i++)if(content.getChildAt(i) instanceof Opening){
+            handler.removeCallbacks(offer);handler.postDelayed(offer,700);return;
+        }
+        for(Nearby.Home home:player.near()){
+            if(player.forgotten.contains(home.id))continue;
+            String key="offered-"+home.id;int times=db.prefs.getInt(key,0);if(times>=3)continue;
+            player.offered=true;db.prefs.edit().putInt(key,times+1).apply();
+            alerts.show(home.name+" is here","Join its music and speakers",null,R.drawable.ic_speaker,"Join",()->join(home));
+            return;
+        }
+    }
+    void homesChanged(){
+        offerHome();
+        if(settingsPanel!=null)settingsPanel.nearby();
+        if(tab==0&&detail==null&&!expanded&&!findLibrary&&!drawnHomes.equals(drawing(player.near())))render(false);
+    }
+    /** The home asks for its code, this once */
+    void askHomeCode(Nearby.Home home,String wrong){
+        if(isFinishing()||isDestroyed())return;
+        LinearLayout box=box(false);pad(box,22,4);
+        EditText field=add(box,new EditText(this),-1,52);field.setHint("Code");field.setSingleLine();field.setTextSize(17);
+        field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(64)});field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(home.name+" asks for its code").setMessage(wrong==null?"Only this once. Whoever set up this home knows it.":wrong)
+            .setView(box).setNegativeButton("Cancel",null).setPositiveButton("Join",(d,which)->player.join(home,field.getText().toString())).create();
+        field.setOnEditorActionListener((v,action,event)->{dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();return true;});
+        dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        dialog.show();field.requestFocus();
+    }
+    void join(Nearby.Home home){
+        if(home.open){player.join(home,null);if(tab==0&&detail==null&&!expanded)render(false);return;}
+        // It wants its setup code, which is typed in Settings.
+        if(settingsPanel==null){SettingsPanel.shown=3;settings();}else settingsPanel.choose(3);
+        settingsPanel.askCode();
+    }
+    void forgetHome(){
+        speakers.forget();player.forgetHome();
+        if(settingsPanel!=null)settingsPanel.fill();
+        render(false);
+    }
+    void joined(boolean busy){
+        alerts.show("Joined "+db.prefs.getString("homeName",Edition.HOME),busy?"Your music stays here":"Its music plays on its speakers",null,
+            R.drawable.ic_speaker,busy?"Play there":"Play here",()->{player.room.select(busy?0:1);render(false);});
+        if(settingsPanel!=null)settingsPanel.fill();
+        if(!expanded)render(false);
+        sync(false);
+    }
+    void tookHere(){
+        alerts.show("Playing here now",db.prefs.getString("homeName",Edition.HOME)+" plays on",null,
+            R.drawable.ic_smartphone,"Pause it there",()->player.control(Store.obj("action","stop")));
+    }
+
+    void stays(){
+        alerts.show(db.prefs.getString("homeName",Edition.HOME)+" is here","Your music stays here",null,
+            R.drawable.ic_speaker,"Play there",()->{player.room.select(0);render(false);});
+    }
+    /** Said when it happens, or on coming back to the app if the home is still away */
+    void showLost(){
+        if(player==null||player.lost==null||!visible)return;
+        Playback.Lost from=player.lost;player.lost=null;
+        if(db.online||player.playing)return;
+        alerts.show(db.prefs.getString("homeName",Edition.HOME)+" is out of reach","The music can go on here",null,
+            R.drawable.ic_smartphone,"Play here",()->{player.goOn(from);render(false);});
+    }
+
+    // ---- Made for you
+    long began;
+    /** When the Library is in view, and not while the app is still starting */
+    void makeMixes(){if(player!=null&&visible&&SystemClock.elapsedRealtime()-began>=20000)Maker.make(player,null);}
+    void madeChanged(){
+        if(detail instanceof Store.Made){
+            String id=detail.id;
+            for(Store.Made m:db.made)if(m.id.equals(id))detail=m;
+        }
+        if(!expanded&&(detail instanceof Store.Made||tab==0&&detail==null&&!findLibrary))render(false);
     }
     void television(){SettingsPanel.shown=2;settings();}
     void route(){
@@ -754,7 +952,7 @@ public class Main extends UI {
             if(i==3){startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));return;}
             player.room.select(i);
             render(false);
-        },"Automatic · follow server at home","This phone · private","Follow your home","Bluetooth devices","Shared queue and volume","Play on a TV…");
+        },"Automatic · follow server at home","This phone · private","Follow "+db.prefs.getString("homeName","Home server"),"Bluetooth devices","Shared queue and volume","Play on a TV…");
     }
     void settings(){
         if(settingsPanel==null){
