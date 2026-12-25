@@ -13,6 +13,18 @@ class Engine {
     static native void command(long t,int cmd,long ms);
     static native int poll(long t,ByteBuffer data,int[] state);
     static native void report(long t,int generation,long head,long written,long us);
+    /** Where the package keeps what tells the singer from the music */
+    static native void singerModel(String path,long offset,long size);
+    /** How much of the singer is heard, 0 to 1, and whether to look for the voice before it is turned down */
+    static native void singer(float level,boolean ready);
+    /** 0 not looking, 1 looking, 2 found, -1 not in this song */
+    static native int singerState();
+    static native long ownOpen(String path);
+    static native int ownRate(long song);
+    static native long ownLength(long song);
+    static native void ownSeek(long song,long frame);
+    static native int ownPull(long song,ByteBuffer data);
+    static native void ownClose(long song);
     static volatile Playback owner;
     static boolean opened;
     static void received(long token,byte[] json){

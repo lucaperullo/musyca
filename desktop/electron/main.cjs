@@ -49,6 +49,9 @@ const language = () => app.getPreferredSystemLanguages()[0] ?? "en-US";
 
 let window = null, tray = null, playing = false, quitting = false;
 
+/** What the others at home call this computer */
+const computer = () => os.hostname().replace(/\.(local|lan|home)$/i, "").replace(/-/g, " ").slice(0, 48) || "Computer";
+
 // ---- What the app remembers
 
 let memory = {};
@@ -164,13 +167,17 @@ async function bring(files) {
 // ---- YouTube playback, in its own program
 
 let core = null;
+/** How loud the music and its singer are, for an engine that starts anew */
+const told = {};
 function engine() {
   if (core) return core;
   const name = windows ? "musyca-core.exe" : "musyca-core";
   const program = app.isPackaged ? path.join(process.resourcesPath, "core", name)
     : trial.MUSYCA_CORE || path.join(__dirname, "../../engine/out", `${{ win32: "win", darwin: "mac" }[process.platform] ?? process.platform}-${process.arch}`, name);
   if (!program) throw new Error("The playback engine is missing.");
-  core = spawn(program, [folder("Engine")], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+  // What tells the singer from the music
+  const singer = app.isPackaged ? path.join(process.resourcesPath, "core", "sing.bin") : path.join(__dirname, "../../engine/sing/sing.bin");
+  core = spawn(program, [folder("Engine"), singer], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
   const own = core;
   readline.createInterface({ input: core.stdout }).on("line", (line) => {
     try { window?.webContents.send("core", JSON.parse(line)); } catch { /* not an event */ }
@@ -183,6 +190,7 @@ function engine() {
   core.on("exit", gone);
   core.on("error", gone);
   core.stdin.on("error", () => {});
+  for (const command of Object.values(told)) core.stdin.write(JSON.stringify(command) + "\n");
   return core;
 }
 
@@ -311,17 +319,19 @@ const calls = {
     else if (action === "minimise") window?.minimize();
     else if (window?.isMaximized()) window.unmaximize(); else window?.maximize();
   },
+  homePut: (tracks, between, before) => home.put(tracks, !!between, String(before)),
   homeJoin(id, code) {
     memory.device ||= randomBytes(16).toString("hex");
     keep();
-    return home.join(String(id), { device: memory.device, name: os.hostname().replace(/\.(local|lan|home)$/i, "").replace(/-/g, " ").slice(0, 48), ...(code && { code: String(code).slice(0, 64) }) });
+    return home.join(String(id), { device: memory.device, name: computer(), ...(code && { code: String(code).slice(0, 64) }) });
   },
   forgetHome: () => home.forget(),
   control: (action, params) => home.control(String(action), params),
   homeSongs: () => home.songs(),
   homeCues: (key) => home.cues(String(key)),
   homeHearts: (changes) => home.hearts(changes),
-  homePlaylists: (listener, changes) => home.playlists(String(listener).replace(/[^a-z0-9]/g, ""), changes),
+  homePlaylists: (listener, { about, ...changes }) =>
+    home.playlists(String(listener).replace(/[^a-z0-9]/g, ""), { ...changes, ...(about && { about: { ...about, name: computer() } }) }),
   async homeSave(song) {
     if (!safe(song.key) || !AUDIO.includes(song.ext)) throw new Error("This song cannot be saved.");
     const data = await home.download(String(song.remote));
@@ -337,7 +347,15 @@ for (const [name, call] of Object.entries(calls)) {
   });
 }
 ipcMain.on("core", (_, command) => {
-  if (command.do === "volume" && !core) return; // it is told again with every song
+  if (command.do === "volume" || command.do === "singer") {
+    told[command.do] = command;
+    if (!core) return; // it hears of it when it starts
+  }
+  if (command.do === "file") {
+    // The page names a song; only this side knows where its file is.
+    if (!safe(command.key) || !AUDIO.includes(command.ext)) return;
+    command = { do: "file", token: command.token, ms: command.ms, path: music(`${command.key}.${command.ext}`) };
+  }
   try { engine().stdin.write(JSON.stringify(command) + "\n"); } catch (error) {
     window?.webContents.send("core", { token: command.token, state: "error", message: error.message });
   }

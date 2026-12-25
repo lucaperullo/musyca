@@ -198,7 +198,7 @@ struct FavouriteSongs: View {
 
   private func start(_ item: Track, queue: [Track]) {
     Task {
-      await library.playFavourite(item, queue: queue)
+      await library.start(item, in: queue)
       if library.current?.id == item.id { expanded = true }
     }
   }
@@ -349,32 +349,5 @@ extension Library {
     } else if online && !song.saved && song.remote != nil {
       await save(song)
     }
-  }
-
-  func playFavourite(_ item: Track, queue: [Track]) async {
-    if player.television != nil { return player.play(item, in: queue) }
-    guard !commandBusy else { return }
-    if useHome && !localHostOnly && queue.contains(where: { $0.video != nil }) {
-      let i = queue.firstIndex(of: item) ?? 0
-      await playHosted(item, group: Array(queue.dropFirst(i).prefix(100)))
-      return
-    }
-    if !queue.contains(where: { $0.video != nil }) {
-      await play(item, list: queue)
-      return
-    }
-    if remoteTrack != nil {
-      remoteTrack = nil
-      status = nil
-    }
-    commandBusy = true
-    defer { commandBusy = false }
-    if item.video == nil && !item.saved {
-      if online, let live = tracks.first(where: { $0.id == item.id }), live.remote != nil {
-        await save(live, quiet: true)
-      }
-      guard item.saved else { return await playAway(item, list: queue) }
-    }
-    player.play(item, in: queue.filter { $0.video != nil || $0.saved })
   }
 }

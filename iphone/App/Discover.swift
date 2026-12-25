@@ -19,7 +19,7 @@ struct DiscoverPage: View {
 
   private func play(_ first: Track, _ items: [Track]) {
     Task {
-      await library.playFavourite(first, queue: items)
+      await library.start(first, in: items)
       guard library.current?.id == first.id else { return }
       feed.followed(items)
       expanded = true

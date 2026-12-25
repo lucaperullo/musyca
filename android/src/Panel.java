@@ -58,6 +58,7 @@ class Panel extends FrameLayout {
         if(timeline!=null){timeline.previous=-1;timeline.invalidate();}
         if(content!=null)content.invalidate();
         volumeChanged();
+        Singer.sync(a);
         if(!Objects.equals(current,p.song)||remoteLayout!=p.remote||shownTV!=p.tv||shownFetching!=p.fetching||mode==1&&lyrics!=p.lyrics){refresh();return;}
         current=p.song;
         if(current==null)return;
@@ -95,7 +96,9 @@ class Panel extends FrameLayout {
         title.bringToFront();byline.bringToFront();
     }
     String note(){return p.loopA>=0?"↻  Stop loop":"≋   "+p.lyricNote;}
+    protected void onDetachedFromWindow(){Singer.lyrics(false);super.onDetachedFromWindow();}
     void refresh(){
+        Singer.lyrics(mode==1);
         removeAllViews();remoteLayout=p.remote;shownTV=p.tv;shownFetching=p.fetching;content=null;upcoming=null;current=p.song;if(current==null)return;playing=p.playing;loading=p.loading;lyrics=p.lyrics;timing=null;
         setBackgroundColor(0xff09090c);
         View wash=a.at(this,new View(a),0,top,w,h);
@@ -130,12 +133,21 @@ class Panel extends FrameLayout {
                 text.setSingleLine(false);text.setLineSpacing(a.dp(7),1);
                 scroll.addView(text);
             }else if(lyrics!=null){
-                Words view=new Words();content=view;a.at(this,view,29,header+69,w-58,bar-header-119);
+                boolean can=Singer.can(a);
+                Words view=new Words(a,lyrics,current,1);content=view;a.at(this,view,29,header+69,w-58-(can&&Singer.on?SingerSlider.KNOB+10:0),bar-header-119);
+                if(can){
+                    int tall=Math.min(176,bar-header-140);
+                    a.at(this,new SingerSlider(a,()->{
+                        // The lyrics make room for it.
+                        ViewGroup.LayoutParams wide=view.getLayoutParams();wide.width=a.dp(w-58-(Singer.on?SingerSlider.KNOB+10:0));view.setLayoutParams(wide);
+                    }),w-29-SingerSlider.KNOB,bar-62-tall,SingerSlider.KNOB,tall);
+                }
             }else{
                 TextView hint=a.at(this,a.label(p.lyricNote,19,0xccffffff),25,header+112,w-50,90);hint.setSingleLine(false);
                 a.at(this,a.tap(a.label("Import timed lyrics",16,UI.WHITE),()->a.choose(12)),50,header+204,w-100,48);
             }
             a.at(this,a.button("Find a line",R.drawable.ic_search,UI.WHITE,11,this::findLine),23,bar-46,44,44);
+            a.at(this,a.button("Karaoke on the whole screen",R.drawable.ic_maximize,UI.WHITE,12,()->a.askStage(true)),w-67,bar-46,44,44);
             timing=a.at(this,a.tap(a.label(note(),12,0xddffffff),this::adjust),w/2-67,bar-40,134,33);
             timing.setBackground(UI.shape(0x20ffffff,a.dp(22),0));
         }
@@ -252,73 +264,6 @@ class Panel extends FrameLayout {
                 a.root.scrub(this,x,a.dp(16),action==MotionEvent.ACTION_DOWN);
             }else if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
                 a.root.up(this);if(action==MotionEvent.ACTION_UP)p.seek(drag);drag=-1;
-            }
-            invalidate();return true;
-        }
-    }
-    class Words extends View {
-        final Paint paint=new Paint(3);
-        final ArrayList<Placed> layout=new ArrayList<>();
-        final Lyrics source=lyrics;
-        final float[] y=new float[source.lines.size()+1];
-        final int offset=p.remote?0:a.db.prefs.getInt("offset-"+current.key,0);
-        float scroll=0,down,initial;int active=-1;
-        long last,manual,pressed;boolean dragging;
-        class Placed{
-            Lyrics.Word word;int line;float x,y,w;float[] widths;
-            Placed(Lyrics.Word word,int line,float x,float y,float width){
-                this.word=word;this.x=x;this.y=y;this.line=line;w=width;
-                widths=new float[word.text.length()+1];
-                for(int i=1;i<widths.length;i++)widths[i]=paint.measureText(word.text,0,i);
-            }
-        }
-        /** What the chosen size of the lyrics makes of a length drawn for the medium one */
-        float fit(float length){return a.dp(length*SettingsPanel.lyricSize(a.db)/28);}
-        Words(){super(a);paint.setTypeface(Typeface.create(Typeface.DEFAULT,740,false));paint.setTextSize(fit(28));paint.setLetterSpacing(-.026f);a.scrollRate(this);}
-        protected void onSizeChanged(int width,int height,int oldW,int oldH){
-            layout.clear();float pos=0,space=paint.measureText(" ");
-            for(int i=0;i<source.lines.size();i++){
-                y[i]=pos;float x=0;
-                for(Lyrics.Word word:source.lines.get(i).words){
-                    float size=paint.measureText(word.text);if(x>0&&x+size>width){pos+=fit(35);x=0;}
-                    layout.add(new Placed(word,i,x,pos+fit(28),size));x+=size+space;
-                }
-                pos+=fit(56);
-            }
-            y[source.lines.size()]=pos;
-        }
-        protected void onDraw(Canvas c){
-            long now=SystemClock.uptimeMillis(),t=p.position()+offset;
-            int k=0;while(k+1<source.lines.size()&&source.lines.get(k+1).start()<=t)k++;
-            float target=Math.max(0,y[k]-getHeight()*.32f);
-            if(last==0)scroll=target;
-            if(now>manual&&!dragging)scroll+=(target-scroll)*(1-Math.exp(-Math.min(50,now-last)/108.0));
-            last=now;active=k;
-            for(int i=0;i<layout.size();i++){
-                Placed g=layout.get(i);float baseline=g.y-scroll;if(baseline<0)continue;if(baseline>getHeight()+fit(32))break;
-                Lyrics.Word word=g.word;
-                paint.setColor(g.line==k?0x85ffffff:0x60ffffff);c.drawText(word.text,g.x,baseline,paint);
-                if(g.line!=k||t<word.start)continue;
-                float f=Math.min(1,(t-word.start)/(float)Math.max(1,word.end-word.start))*(g.widths.length-1);
-                int n=(int)f;float edge=g.widths[n];
-                if(n+1<g.widths.length)edge+=(g.widths[n+1]-edge)*(f-n);
-                c.save();c.clipRect(g.x-a.dp(2),0,g.x+edge+(t>=word.end?a.dp(2):0),getHeight());
-                paint.setColor(UI.WHITE);c.drawText(word.text,g.x,baseline,paint);c.restore();
-            }
-            if(p.playing||Math.abs(target-scroll)>1&&now>manual&&!dragging)postInvalidateOnAnimation();
-        }
-        public boolean onTouchEvent(MotionEvent e){
-            float pos=e.getY();int action=e.getActionMasked();long now=SystemClock.uptimeMillis();
-            if(action==0){pressed=now;down=pos;initial=scroll;dragging=true;}
-            if(action==2){scroll=Math.max(0,Math.min(y[y.length-1]-fit(35),initial+down-pos));manual=now+3200;}
-            if(action==1||action==3){
-                dragging=false;
-                if(action==1&&Math.abs(pos-down)<a.dp(10)){
-                    int i=0;while(i+1<source.lines.size()&&y[i+1]<pos+scroll)i++;
-                    Lyrics.Line line=source.lines.get(i);
-                    p.loopA=p.loopB=-1;if(!p.remote&&now-pressed>450){p.loopA=Math.max(0,line.start()-320);p.loopB=line.end()+370;a.toast("Looping line");}
-                    p.seek(Math.max(0,line.start()-180));manual=0;
-                }
             }
             invalidate();return true;
         }

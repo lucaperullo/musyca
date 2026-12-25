@@ -204,6 +204,7 @@ final class DiscoveryFeed: ObservableObject {
         let items = try library.serverItems(some)
         seen.formUnion(some.map(\.id))
         sent.formUnion(some.map(\.id))
+        library.sent.formUnion(some.map(\.id))
         library.follow(try await library.api.control("add", ["tracks": items]))
       } catch {
         seen.subtract(some.map(\.id))

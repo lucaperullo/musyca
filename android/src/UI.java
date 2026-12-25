@@ -12,7 +12,7 @@ import android.text.*;
 import java.util.*;
 
 abstract class UI extends Activity {
-    static final int PINK=0xffff375f,WHITE=0xfffafafa,GREY=0xffa4a4ab,BLACK=0xff0a0a0b,SOFT=0x1affffff;
+    static final int PINK=0xffff375f,WHITE=0xfffafafa,GREY=0xffa4a4ab,PALE=0xffc6c6cc,BLACK=0xff0a0a0b,SOFT=0x1affffff;
     int dp(float v){return Math.round(v*getResources().getDisplayMetrics().density);}
     int sw,sh,top,bottom,anchorX,anchorY;
     Store db;Playback player;
@@ -174,7 +174,7 @@ abstract class UI extends Activity {
         else win.getDecorView().setSystemUiVisibility(1792);
         Display display=getWindowManager().getDefaultDisplay();Display.Mode selected=display.getMode();
         for(Display.Mode m:display.getSupportedModes())if(m.getPhysicalWidth()==selected.getPhysicalWidth()&&m.getPhysicalHeight()==selected.getPhysicalHeight()&&m.getRefreshRate()>selected.getRefreshRate()&&m.getRefreshRate()<121)selected=m;
-        WindowManager.LayoutParams lp=win.getAttributes();lp.preferredDisplayModeId=selected.getModeId();lp.preferredRefreshRate=Math.min(120,selected.getRefreshRate());win.setAttributes(lp);
+        WindowManager.LayoutParams lp=win.getAttributes();lp.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;lp.preferredDisplayModeId=selected.getModeId();lp.preferredRefreshRate=Math.min(120,selected.getRefreshRate());win.setAttributes(lp);
         scrollRate(win.getDecorView());
     }
 }

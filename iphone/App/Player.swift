@@ -475,6 +475,9 @@ final class Player: ObservableObject {
       }
     }
     audio.replaceCurrentItem(with: item)
+    if Singer.shared.possible && !song.episode {
+      Task { if let mix = await SongTap.mix(song.playbackURL), audio.currentItem == item { item.audioMix = mix } }
+    }
     if let at = resumeAt {
       resumeAt = nil
       seek(at)

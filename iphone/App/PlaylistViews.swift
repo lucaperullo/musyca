@@ -59,12 +59,7 @@ struct PlaylistShelf: View {
         LazyHStack(alignment: .top, spacing: 14) {
           ForEach(store.lists) { item in
             NavigationLink(value: LibraryRoute.playlist(item.id)) {
-              VStack(alignment: .leading, spacing: 2) {
-                PlaylistCover(list: item).padding(.bottom, 7)
-                Text(item.name).font(.subheadline.weight(.semibold))
-                Text(item.countText + " · " + item.duration).font(.caption).foregroundStyle(
-                  .secondary)
-              }.lineLimit(1).frame(width: 148, alignment: .leading).contentShape(.rect)
+              ShelfCard(name: item.name, detail: item.countText + " · " + item.duration) { PlaylistCover(list: item) }
             }.buttonStyle(TouchFeedback()).contextMenu {
               Button("Add songs", systemImage: "plus") { store.sheet = .add(item.id) }
               Button("Edit playlist", systemImage: "pencil") { store.sheet = .edit(item.id) }
@@ -91,24 +86,45 @@ struct PlaylistShelf: View {
 struct PlaylistIndex: View {
   @ObservedObject var store: PlaylistStore
   @State private var query = ""
+  private func fits(_ list: Playlist) -> Bool { query.isEmpty || list.name.localizedStandardContains(query) }
+  private func row(_ item: Playlist, to route: LibraryRoute) -> some View {
+    NavigationLink(value: route) {
+      HStack(spacing: 13) {
+        PlaylistCover(list: item, radius: 9).frame(width: 64, height: 64)
+        VStack(alignment: .leading, spacing: 5) {
+          Text(item.name).font(.headline)
+          Text(item.countText + " · " + item.duration).font(.subheadline).foregroundStyle(.primary.opacity(0.74))
+        }
+      }.padding(.vertical, 4)
+    }
+    #if targetEnvironment(macCatalyst)
+    .listRowBackground(Color.clear)
+    #endif
+  }
   var body: some View {
     List {
-      ForEach(store.lists.filter { query.isEmpty || $0.name.localizedStandardContains(query) }) {
-        item in
-        NavigationLink(value: LibraryRoute.playlist(item.id)) {
-          HStack(spacing: 13) {
-            PlaylistCover(list: item, radius: 9).frame(width: 64, height: 64)
-            VStack(alignment: .leading, spacing: 5) {
-              Text(item.name).font(.headline)
-              Text(item.countText + " · " + item.duration).font(.subheadline).foregroundStyle(
-                .secondary)
-            }
-          }.padding(.vertical, 4)
+      #if targetEnvironment(macCatalyst)
+      VStack(spacing: 14) {
+        Text("Playlists").font(.system(.title, design: .rounded, weight: .bold)).frame(maxWidth: .infinity, minHeight: 40)
+          .pageBar { Button("New playlist", systemImage: "plus") { store.sheet = .new([]) } }
+        SearchBox(query: $query, hint: "Find a playlist")
+      }.listRowSeparator(.hidden).listRowBackground(Color.clear)
+      #endif
+      ForEach(store.lists.filter(fits)) { row($0, to: .playlist($0.id)) }
+      ForEach(store.members) { member in
+        let lists = member.all.filter(fits)
+        if !lists.isEmpty {
+          Section("From \(member.name)") { ForEach(lists) { row($0, to: .shared($0.id)) } }
         }
       }
-    }.listStyle(.plain).responsiveScroll().searchable(text: $query)
+    }.listStyle(.plain).responsiveScroll()
+      #if targetEnvironment(macCatalyst)
+      .scrollContentBackground(.hidden).pageWash(store.lists.first?.tracks.first ?? store.members.first?.all.first?.tracks.first).systemBar()
+      #else
+      .searchable(text: $query)
       .navigationTitle("Playlists").toolbar(.visible, for: .navigationBar)
       .toolbar { Button("New playlist", systemImage: "plus") { store.sheet = .new([]) } }
+      #endif
       .refreshable { await store.sync() }
   }
 }
@@ -122,7 +138,7 @@ struct PlaylistDetail: View {
   @State private var confirming = false
   private func start(_ item: Track, _ items: [Track]) {
     Task {
-      await library.playFavourite(item, queue: items)
+      await library.start(item, in: items)
       if library.current?.id == item.id { expanded = true }
     }
   }
@@ -165,7 +181,15 @@ struct PlaylistDetail: View {
               }
               Text(list.countText + " · " + list.duration).font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
-            }.frame(maxWidth: .infinity).padding(.bottom, 18)
+            }.frame(maxWidth: .infinity).pageBar {
+              Button("Add songs", systemImage: "plus") { store.sheet = .add(id) }
+              Menu {
+                Button("Edit playlist", systemImage: "pencil") { store.sheet = .edit(id) }
+                Button("Delete playlist", systemImage: "trash", role: .destructive) { confirming = true }
+              } label: {
+                Label("Playlist options", systemImage: "ellipsis")
+              }.accessibilityLabel("Playlist options")
+            }.padding(.bottom, 18)
             if !items.isEmpty {
               if library.online && items.count <= 100 {
                 Button("Add playlist to home queue", systemImage: "hifispeaker.2") {
@@ -196,18 +220,7 @@ struct PlaylistDetail: View {
           }.padding(.horizontal, 20).padding(.bottom, 30)
         }.responsiveScroll()
           .pageWash(items.first)
-          .toolbar(.visible, for: .navigationBar).navigationBarTitleDisplayMode(.inline)
-          .toolbar {
-            Button("Add songs", systemImage: "plus") { store.sheet = .add(id) }
-            Menu {
-              Button("Edit playlist", systemImage: "pencil") { store.sheet = .edit(id) }
-              Button("Delete playlist", systemImage: "trash", role: .destructive) {
-                confirming = true
-              }
-            } label: {
-              Image(systemName: "ellipsis")
-            }.accessibilityLabel("Playlist options")
-          }
+          .systemBar()
           .confirmationDialog(
             "Delete this playlist? Your music files will stay in the library.",
             isPresented: $confirming, titleVisibility: .visible

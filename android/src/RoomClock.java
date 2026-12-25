@@ -1,6 +1,7 @@
 package io.github.lucaperullo.musyca;
 
 import android.os.SystemClock;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -85,7 +86,7 @@ final class RoomClock {
                     if(!recent()){
                         boolean was=playback.db.online;
                         playback.db.online=false;
-                        if(playback.remote){
+                        if(playback.remote&&!putting){
                             // Where it was when last heard of
                             long at=Math.round(last.optDouble("position",0)*1000)
                                 +(last.optBoolean("playing")&&!last.optBoolean("loading")?Math.max(0,contact-last.optLong("_anchor",contact)):0);
@@ -101,9 +102,10 @@ final class RoomClock {
             }
         });
     }
-    JSONObject read(JSONObject cmd)throws Exception{
+    JSONObject read(JSONObject cmd)throws Exception{return read(cmd,0);}
+    private JSONObject read(JSONObject cmd,int patience)throws Exception{
         long sent=now();
-        JSONObject state=new JSONObject(playback.db.home("jukebox",cmd,null));
+        JSONObject state=new JSONObject(playback.db.home("jukebox",cmd,null,patience));
         long received=now();
         long delay=Math.max(0,received-sent-Math.round(state.optDouble("processingMs",0)));
         state.put("_anchor",received-Math.min(150,delay/2));
@@ -116,6 +118,55 @@ final class RoomClock {
         return base;
     }
     boolean queued(){return last!=null&&playback.db.online&&last.optJSONArray("queue")!=null&&last.optJSONArray("queue").length()>0;}
+    /** The home plays something right now */
+    boolean plays(){return last!=null&&playback.db.online&&last.optBoolean("playing");}
+    /** What this phone last sent there. Anything else that plays there is someone else's. */
+    private final java.util.Set<String> mine=new java.util.HashSet<>();
+    void sent(java.util.List<Song> songs){if(!others(last))for(Song s:songs)mine.add(s.key);}
+    private boolean others(JSONObject state){
+        JSONArray list=state==null?null:state.optJSONArray("tracks");JSONObject song=list==null?null:list.optJSONObject(state.optInt("currentIndex",-1));
+        return state!=null&&state.optBoolean("playing")&&song!=null&&!mine.contains(song.optString("key"));
+    }
+    /** Picked music goes to the home. `then` hears null once it is there, or what went wrong. */
+    void put(java.util.List<Song> picked,boolean between,java.util.function.Consumer<String> then){
+        cancel();asking=putting=true;int turn=choice,era=playback.db.era;JSONObject before=last;
+        String revision=before==null?"":before.optString("revision");
+        playback.handler.postDelayed(()->{if(turn==choice&&asking)playback.tell("Asking "+playback.homeName()+"…",picked.get(0).title,null,R.drawable.ic_speaker,null,null);},1200);
+        controls.execute(()->{
+            JSONObject state=null;boolean refused=false;java.util.List<Song> list=new java.util.ArrayList<>(picked);
+            for(int attempt=0;attempt<2&&state==null&&turn==choice;attempt++){
+                try{state=read(Store.obj("action",between?"now":"set","tracks",Song.array(list)),5000);}
+                catch(Store.Refused no){
+                    refused=true;if(attempt>0)break;
+                    // Its files may have changed since this phone last asked.
+                    try{
+                        java.util.Set<String> there=new java.util.HashSet<>();
+                        for(Song s:Song.read(new JSONArray(playback.db.home("songs",null,null,5000))))there.add(s.remote);
+                        list.removeIf(s->!s.online()&&!there.contains(s.remote));
+                        if(list.isEmpty()||!list.get(0).equals(picked.get(0)))break;
+                    }catch(Exception away){break;}
+                }catch(Exception silent){
+                    // No answer. It may have heard it all the same.
+                    try{
+                        JSONObject now=read(Store.obj("action","status"),2500),song=now.getJSONArray("tracks").optJSONObject(now.optInt("currentIndex",-1));
+                        if(now.optBoolean("playing")&&!revision.equals(now.optString("revision"))&&song!=null&&list.get(0).key.equals(song.optString("key")))state=now;
+                    }catch(Exception away){break;}
+                }
+            }
+            JSONObject answer=state;boolean no=refused;
+            playback.handler.post(()->{
+                if(closed||turn!=choice||era!=playback.db.era)return;
+                asking=putting=false;
+                if(answer==null){then.accept(no?" can’t play it":" doesn’t answer");return;}
+                boolean theirs=!between&&others(before);
+                Moving back=null;
+                if(theirs){back=new Moving(0,picked);back.other=Speakers.resolve(playback.db,before);back.index=before.optInt("currentIndex");back.at=elapsed(before);}
+                if(!between)mine.clear();for(Song s:picked)mine.add(s.key);
+                accept(answer);if(!playback.remote&&last!=null)apply(last);follow();
+                then.accept(null);if(back!=null)offerUndo(back);
+            });
+        });
+    }
     void request(JSONObject cmd,Runnable success){
         if(closed||!playback.db.paired())return;
         int era=playback.db.era;
@@ -167,10 +218,7 @@ final class RoomClock {
         if(!playback.db.paired()||playback.remote||playback.song==null){playback.leaveTV();followHome(route);return;}
         handOver(route);
     }
-    private void save(int route){
-        playback.route=route;
-        playback.db.prefs.edit().putInt("route",route).apply();
-    }
+    private void save(int route){playback.output(route,true);}
     /** The home as it is: what it plays is what this phone shows. */
     void followHome(int route){
         cancel();chosen=now()+6000;save(route);
@@ -182,15 +230,20 @@ final class RoomClock {
         final int route;final java.util.List<Song> items;
         /** What the home was playing until then, to give it back */
         java.util.List<Song> other=new java.util.ArrayList<>();int index;long at;
+        /** The song that plays here, if its online version goes there instead */
+        Song twin;
         Moving(int route,java.util.List<Song> items){this.route=route;this.items=items;}
     }
     /** The list is on its way. What the home says meanwhile changes nothing here. */
     private Moving moving;
     private boolean asking;
+    /** Picked music is on its way there */
+    private boolean putting;
     private int choice;
-    private void cancel(){choice++;asking=false;moving=null;}
+    private void cancel(){choice++;asking=putting=false;moving=null;}
     /** Another song was picked while the music was on its way: that one plays there. */
     void chose(){
+        if(putting)cancel();
         if(moving==null)return;
         int route=moving.route;cancel();playback.leaveTV();chosen=now()+6000;save(route);
     }
@@ -214,21 +267,33 @@ final class RoomClock {
             }
             Song song=playback.song;
             if(song==null||playback.remote){followHome(route);return;}
-            java.util.List<Song> items=items();
-            if(playback.playing&&!items.isEmpty()){hand(route,items,-1,before);return;}
-            long at=!items.isEmpty()&&items.get(0).equals(song)?playback.position():0;
-            Playback.Source from=playback.source;
-            playback.leaveTV();followHome(route);
-            if(items.isEmpty())playback.tell("This song only plays here",home+" plays what you choose next",null,R.drawable.ic_speaker,null,null);
-            else playback.tell(song.title,"Was paused here",song,0,"Play there",()->{playback.source=from;hand(route,items,at,before);});
+            if(homeCanPlay(playback.db.live(song))||playback.db.localHostOnly()){go(route,null,before);return;}
+            // Only this phone has it: its online version goes there.
+            asking=true;
+            playback.online(song,other->{
+                if(mine!=choice||closed)return;
+                asking=false;
+                if(song.equals(playback.song)&&!playback.remote)go(route,other,before);
+            });
         });
     }
+    private void go(int route,Song twin,JSONObject before){
+        Song song=playback.song;String home=playback.homeName();
+        java.util.List<Song> items=items();if(twin!=null)items.add(0,twin);
+        if(items.size()>100)items.remove(100);
+        if(playback.playing&&!items.isEmpty()){hand(route,items,twin==null?null:song,-1,before);return;}
+        long at=!items.isEmpty()&&(twin!=null||items.get(0).equals(song))?playback.position():0;
+        Playback.Source from=playback.source;
+        playback.leaveTV();followHome(route);
+        if(items.isEmpty())playback.tell("This song only plays here",home+" plays what you choose next",null,R.drawable.ic_speaker,null,null);
+        else playback.tell(song.title,"Was paused here",song,0,"Play there",()->{playback.source=from;hand(route,items,null,at,before);});
+    }
     /** `at` is where to begin, or -1: where it is by the time the home has sound */
-    private void hand(int route,java.util.List<Song> items,long at,JSONObject before){
-        cancel();int mine=choice,era=playback.db.era;Moving m=moving=new Moving(route,items);
-        if(before.optBoolean("playing")){m.other=Speakers.resolve(playback.db,before);m.index=before.optInt("currentIndex");m.at=elapsed(before);}
+    private void hand(int route,java.util.List<Song> items,Song twin,long at,JSONObject before){
+        cancel();int mine=choice,era=playback.db.era;Moving m=moving=new Moving(route,items);m.twin=twin;
+        if(others(before)){m.other=Speakers.resolve(playback.db,before);m.index=before.optInt("currentIndex");m.at=elapsed(before);}
         ask(Store.obj("action","set","tracks",Song.array(items)),mine,era,set->{
-            if(set==null){cancel();playback.toast("Check your connection or refresh the shared queue.");return;}
+            if(set==null){cancel();playback.problem(playback.homeName()+" doesn’t answer","Your music stays here");return;}
             accept(set);
             if(at>=0||!playback.playing){arrive(at);return;}
             // YouTube can keep the home waiting. Until it has sound, the music goes on here.
@@ -247,7 +312,7 @@ final class RoomClock {
     }
     private void arrive(long at){
         // It went on here meanwhile.
-        Moving m=moving;int place=playback.song==null?-1:m.items.indexOf(playback.song);
+        Moving m=moving;int place=playback.song==null?-1:playback.song.equals(m.twin)?0:m.items.indexOf(playback.song);
         long to=at>=0?at:place<0?0:playback.position()+(playback.playing&&!playback.loading?600:0);
         if(place<=0&&to<=1000){landed(m,at>=0,null);return;}
         ask(Store.obj("action","skip","index",Math.max(0,place),"offset",Math.round(to/1000.)),choice,playback.db.era,state->landed(m,at>=0,state));
@@ -255,12 +320,17 @@ final class RoomClock {
     private void landed(Moving m,boolean start,JSONObject state){
         boolean on=start||playback.playing;Playback.Source from=playback.source;
         chosen=now()+6000;save(m.route);playback.leaveTV();cancel();
+        mine.clear();for(Song s:m.items)mine.add(s.key);
         if(state!=null)accept(state);
         if(!playback.remote&&last!=null)apply(last);
         playback.source=from;
         // It was paused here while it moved.
         if(!on)request(Store.obj("action","stop"),null);
         follow();playback.changed();
+        offerUndo(m);
+    }
+    /** What someone else played there made room for this. One tap brings it back. */
+    private void offerUndo(Moving m){
         if(m.index>=0&&m.index<m.other.size()&&!m.other.get(m.index).equals(m.items.get(0)))
             playback.tell("Playing on "+playback.homeName(),"Instead of "+m.other.get(m.index).title,null,R.drawable.ic_speaker,"Undo",()->giveBack(m));
     }

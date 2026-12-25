@@ -155,9 +155,10 @@ final class Speakers {
         List<Song> songs=new ArrayList<>();
         for(Song item:input){
             Song s=db.live(item);
-            if(!s.online()&&s.remote.isEmpty()){a.toast("Wait for this upload to finish");return;}
-            songs.add(s);
+            if(player.room.homeCanPlay(s))songs.add(s);
         }
+        if(songs.isEmpty()){a.toast(input.size()==1?"Only this phone has this song":"Only this phone has these songs");return;}
+        player.room.sent(songs);
         send(Store.obj("action",next?"insert":"add","tracks",Song.array(songs)));
     }
     void pick(){new AddSongs(a,true,null);}

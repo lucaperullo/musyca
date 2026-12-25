@@ -47,6 +47,48 @@ struct TitleRow<Actions: View>: View {
   }
 }
 
+extension View {
+  /// The buttons of an opened page. On a Mac the system's bar would be cut off by the card the page lies on,
+  /// so there they are part of the page's header.
+  @ViewBuilder func pageBar<Actions: View>(@ViewBuilder _ actions: @escaping () -> Actions) -> some View {
+    #if targetEnvironment(macCatalyst)
+    overlay(alignment: .top) { PageBar(actions: actions) }.padding(.top, 14)
+    #else
+    toolbar { actions() }
+    #endif
+  }
+  /// The system's own bar, where it is used
+  func systemBar() -> some View {
+    #if targetEnvironment(macCatalyst)
+    toolbar(.hidden, for: .navigationBar)
+    #else
+    toolbar(.visible, for: .navigationBar).navigationBarTitleDisplayMode(.inline)
+    #endif
+  }
+}
+
+#if targetEnvironment(macCatalyst)
+private struct PageBar<Actions: View>: View {
+  @ViewBuilder let actions: () -> Actions
+  @Environment(\.dismiss) private var dismiss
+  var body: some View {
+    HStack(spacing: 10) {
+      Button("Back", systemImage: "chevron.left") { dismiss() }.keyboardShortcut("[", modifiers: .command)
+        .help("Back  ⌘[").accessibilityLabel("Back")
+      Spacer()
+      actions().menuIndicator(.hidden)
+    }.labelStyle(PageBarLabel()).buttonStyle(TouchFeedback())
+  }
+}
+
+private struct PageBarLabel: LabelStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.icon.font(.system(size: 16, weight: .semibold)).frame(width: 40, height: 40)
+      .background(.primary.opacity(0.1), in: .circle).contentShape(.circle)
+  }
+}
+#endif
+
 struct SearchBox: View {
   @Binding var query: String
   let hint: String
@@ -196,7 +238,7 @@ struct LibraryPage: View {
       expanded = true
       return
     }
-    Task { await library.play(song, list: group) }
+    Task { await library.start(song, in: group) }
   }
 
   private var output: some View {
@@ -237,19 +279,11 @@ struct LibraryPage: View {
           }
         }
         Button("Play on \(Output.phone.rawValue)", systemImage: Output.deviceIcon) {
-          Task {
-            library.player.leaveTV()
-            library.route = .phone
-            await library.play(song, list: group)
-          }
+          Task { await library.start(song, in: group, on: .phone) }
         }
         if library.online && song.remote != nil {
           Button("Play on \(Output.house)", systemImage: "hifispeaker.2.fill") {
-            Task {
-              library.player.leaveTV()
-              library.route = .home
-              await library.play(song, list: group)
-            }
+            Task { await library.start(song, in: group, on: .home) }
           }
         }
         if song.saved {
@@ -343,6 +377,7 @@ struct LibraryPage: View {
             PlaylistShelf(library: library, store: library.playlists)
             #endif
           }
+          HouseShelves(store: library.playlists)
         }
         if library.tracks.isEmpty {
           VStack(spacing: 14) {
@@ -362,7 +397,7 @@ struct LibraryPage: View {
           HStack(spacing: 12) {
             if !group.isEmpty && !showSearch {
               PlayActions(songs: group) { song, items in
-                Task { await library.play(song, list: items) }
+                Task { await library.start(song, in: items) }
               }.frame(maxWidth: 250)
               Spacer(minLength: 0)
             }
@@ -383,7 +418,7 @@ struct LibraryPage: View {
           } else {
             #if !targetEnvironment(macCatalyst)
             PlayActions(songs: group) { song, items in
-              Task { await library.play(song, list: items) }
+              Task { await library.start(song, in: items) }
             }.padding(.bottom, 12)
             #endif
             ForEach(group) { song in row(song, group: group) }

@@ -58,7 +58,7 @@
         (try? await Catalog.find("Coldplay The Scientist").first(where: { $0.id == song.id }))
         ?? song
       let rest = library.favourites.songs.compactMap(\.video).filter { $0.id != track.id }
-      await library.playOnline(track, results: [track] + rest)
+      await library.start(.online(track), in: ([track] + rest).map(Track.online))
       expanded.wrappedValue = true
       defer {
         running = false

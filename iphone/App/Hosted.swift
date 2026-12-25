@@ -2,36 +2,25 @@ import SwiftUI
 
 extension Library {
   var buffering: Bool { remoteTrack == nil ? player.buffering : status?.loading == true }
+  /// As the home gets them. What it can't play is left out; it throws when that is everything.
   func serverItems(_ input: [Track]) throws -> [[String: Any]] {
-    try resolved(input).map { track in
-      if track.video != nil {
-        let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(track))
-        guard let song = object as? [String: Any] else { throw HomeError("Invalid song.") }
-        return song
-      }
-      guard let id = track.remote else { throw HomeError("Wait for this song to upload first.") }
-      return ["remote": id]
+    let songs = resolved(input).filter(homeCanPlay)
+    guard !songs.isEmpty else {
+      throw HomeError(input.count == 1 ? "Only this device has this song." : "Only this device has these songs.")
+    }
+    return try songs.map { track in
+      guard track.video != nil else { return ["remote": track.remote ?? ""] }
+      let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(track))
+      guard let song = object as? [String: Any] else { throw HomeError("Invalid song.") }
+      return song
     }
   }
 
   func addToRoom(_ input: [Track], next: Bool = false) {
     do {
       let items = try serverItems(input)
+      if speakers.snapshot.flatMap(someoneElses) == nil { sent.formUnion(input.map(\.id)) }
       speakers.command(self, next ? "insert" : "add", ["tracks": items])
-    } catch { problem = error.localizedDescription }
-  }
-
-  func playHosted(_ song: Track, group: [Track]? = nil) async {
-    guard !commandBusy else { return }
-    commandBusy = true
-    defer { commandBusy = false }
-    speakers.revision += 1
-    do {
-      let items = try serverItems(group ?? [song])
-      let state = try await api.control(group == nil ? "now" : "set", ["tracks": items])
-      player.stop()
-      remoteTrack = nil
-      follow(state)
     } catch { problem = error.localizedDescription }
   }
 
@@ -210,7 +199,7 @@ struct RoomSearch: View {
     List {
       if busy { ProgressView() }
       if failed { Text("Search unavailable. Try again.") }
-      let lists = library.playlists.lists.filter { list in
+      let lists = (library.playlists.lists + library.playlists.members.flatMap(\.all)).filter { list in
         term.isEmpty && list.tracks.contains { fits(library.resolved([$0])[0]) }
       }
       if !lists.isEmpty {

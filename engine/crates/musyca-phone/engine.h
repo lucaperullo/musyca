@@ -1,6 +1,8 @@
 #ifndef MUSYCA_ENGINE_H
 #define MUSYCA_ENGINE_H
 #include <stdint.h>
+/// How loud the singer is, for everything that plays on this device.
+#include "../../mse/native/sing.h"
 typedef void (*YMCallback)(uint64_t token, const char *json);
 void ym_open(const char *cache, YMCallback callback);
 void ym_load(uint64_t token, const char *video);

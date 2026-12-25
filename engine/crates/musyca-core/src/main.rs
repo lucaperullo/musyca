@@ -1,13 +1,15 @@
 //! Musyca's YouTube playback as a small program the app starts and talks to over its pipes, one JSON
 //! object a line. In: `{"do":"load","token":1,"id":"<video>"}`, then `play`, `pause`, `stop`,
 //! `seek` (`"ms"`) for the same token, `volume` (`"level"`, 0 to 1), `warm` to start up early, and
-//! `next` (`"id"`) for the song that probably follows. Out: `{"token":1,"state":..,
+//! `next` (`"id"`) for the song that probably follows. `{"do":"file","token":2,"path":..,"ms":0}` plays a
+//! song in a file, with the same commands after it, and `singer` (`"level"`, 0 to 1, `"ready"`) says how
+//! loud the singer is, answered with `{"singer":..}`: 1 while the voice is looked for, 2 when found. Out: `{"token":1,"state":..,
 //! "playing":..,"position":..,"duration":..,"message":..}` with the fields that changed. It ends when
 //! its input closes. Adapted from the YMusicV4 YouTube session, as the phone apps' library is.
 
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc,
+    Arc, Mutex, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
@@ -21,7 +23,7 @@ use ym_common::http::HttpClients;
 use ym_common::log::Logger;
 use ym_engine::player::LoadRequest;
 use ym_engine::{DiskCacheStore, DynamicEngine, EngineConfig, EngineError, HttpCache, MemoryCookieJar, MseAttachment};
-use ym_mse::MseHost;
+use ym_mse::{LocalAv, MseHost};
 use ym_settings::MemorySettings;
 
 const ENGINE: &str = include_str!(concat!(env!("YMUSIC_V4_DIR"), "/scripts/engine.js"));
@@ -185,6 +187,65 @@ impl Session {
     }
 }
 
+/// A song in a file.
+struct Own {
+    token: u64,
+    player: Arc<Mutex<LocalAv>>,
+    watch: JoinHandle<()>,
+}
+
+impl Own {
+    fn open(token: u64, command: &Value, volume: f32, out: Out) -> std::result::Result<Self, String> {
+        let mut player = LocalAv::create().ok_or("no audio player")?;
+        player.set_video_enabled(false);
+        player.open(Path::new(command["path"].as_str().unwrap_or_default()))?;
+        player.set_volume(volume.into());
+        let at = command["ms"].as_f64().unwrap_or(0.) / 1000.;
+        if at > 0. {
+            player.seek(at);
+        }
+        player.play();
+        let duration = player.duration() * 1000.;
+        let _ = out.send(json!({"token": token, "state": "ready", "playing": true, "position": at * 1000., "duration": duration}));
+        let player = Arc::new(Mutex::new(player));
+        let playing = player.clone();
+        let watch = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                let (over, position) = {
+                    let mut player = playing.lock().unwrap_or_else(PoisonError::into_inner);
+                    player.step();
+                    (player.ended(), player.position() * 1000.)
+                };
+                if out.send(json!({"token": token, "position": position, "duration": duration})).is_err() {
+                    return;
+                }
+                if over {
+                    let _ = out.send(json!({"token": token, "state": "ended", "playing": false}));
+                    return;
+                }
+            }
+        });
+        Ok(Self { token, player, watch })
+    }
+
+    fn run(&self, command: &Value) {
+        let mut player = self.player.lock().unwrap_or_else(PoisonError::into_inner);
+        match command["do"].as_str().unwrap_or_default() {
+            "play" => player.play(),
+            "pause" => player.pause(),
+            "seek" => player.seek(command["ms"].as_f64().unwrap_or(0.) / 1000.),
+            _ => {}
+        }
+    }
+}
+
+impl Drop for Own {
+    fn drop(&mut self) {
+        self.watch.abort();
+    }
+}
+
 fn failure(token: u64, error: EngineError) -> Value {
     let message = error.details.and_then(|details| details.user_message);
     json!({"token": token, "state": "error", "code": error.code, "message": message})
@@ -196,12 +257,39 @@ async fn serve(folder: PathBuf, out: Out) {
     let mut listener: Option<JoinHandle<()>> = None;
     let mut current = 0;
     let mut volume = 1.;
+    let mut own: Option<Own> = None;
+    let mut looking: Option<JoinHandle<()>> = None;
     while let Ok(Some(line)) = lines.next_line().await {
         let Ok(command) = serde_json::from_str::<Value>(&line) else { continue };
         if command["do"] == "volume" {
             volume = command["level"].as_f64().unwrap_or(1.).clamp(0., 1.) as f32;
             if let Some(session) = &session {
                 session.host.set_volume(volume);
+            }
+            if let Some(own) = &own {
+                own.player.lock().unwrap_or_else(PoisonError::into_inner).set_volume(volume.into());
+            }
+            continue;
+        }
+        if command["do"] == "singer" {
+            let (level, ready) = (command["level"].as_f64().unwrap_or(1.) as f32, command["ready"] == true);
+            ym_mse::set_singer(level, ready);
+            if let Some(old) = looking.take() {
+                old.abort();
+            }
+            if ready || level < 1. {
+                let out = out.clone();
+                looking = Some(tokio::spawn(async move {
+                    let mut told = None;
+                    loop {
+                        let state = ym_mse::singer_state();
+                        if told != Some(state) && out.send(json!({"singer": state})).is_err() {
+                            return;
+                        }
+                        told = Some(state);
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
+                }));
             }
             continue;
         }
@@ -224,7 +312,29 @@ async fn serve(folder: PathBuf, out: Out) {
             continue;
         }
         let token = command["token"].as_u64().unwrap_or(0);
+        if command["do"] == "file" {
+            current = token;
+            own = None;
+            match Own::open(token, &command, volume, out.clone()) {
+                Ok(opened) => own = Some(opened),
+                Err(message) => {
+                    let _ = out.send(json!({"token": token, "state": "error", "code": "file", "message": message}));
+                }
+            }
+            continue;
+        }
+        if own.as_ref().is_some_and(|own| own.token == token) {
+            if command["do"] == "stop" {
+                own = None;
+            } else if let Some(own) = &own {
+                own.run(&command);
+            }
+            continue;
+        }
         let loading = command["do"] == "load";
+        if loading {
+            own = None;
+        }
         if loading {
             if let Some(old) = listener.take() {
                 old.abort();
@@ -274,6 +384,11 @@ async fn serve(folder: PathBuf, out: Out) {
 
 fn main() {
     let folder = std::env::args_os().nth(1).map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("musyca-core"));
+    // Beside this program, or where the app says it is
+    let model = std::env::args_os().nth(2).map(PathBuf::from).or_else(|| Some(std::env::current_exe().ok()?.with_file_name("sing.bin")));
+    if let Some(model) = model.filter(|it| it.is_file()) {
+        ym_mse::singer_model(&model);
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .max_blocking_threads(6)

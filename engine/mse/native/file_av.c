@@ -1,5 +1,6 @@
 #include "file_av.h"
 #include "audio_fx.h"
+#include "sing.h"
 #include "mse_ffmpeg.h"
 #include "vpipe.h"
 #include "vpresent.h"
@@ -95,6 +96,17 @@ struct FileAv {
     int audio_index; /* -1 = first audio */
     double speed;
     AudioFx *fx;
+    /* The singer: found in the file's own rate, then taken along the same way as the sound. */
+    Sing *sing;
+    SingFile *song; /* Sing's thread only */
+    char *path;
+    double a_next; /* where the next audio frame begins */
+    SwrContext *swr_two, *swr_voice;
+    int16_t *two, *voice, *voice_out;
+    size_t two_n, voice_n, voice_out_n;
+    int voiced;
+    float sung, sung_early;
+    int stretched;
     double hold;
     double origin_ns;
     double duration;
@@ -401,6 +413,8 @@ static void free_codecs(FileAv *p)
     p->cap_n = 0;
     drop_video_state_locked(p);
     swr_free(&p->swr);
+    swr_free(&p->swr_two);
+    swr_free(&p->swr_voice);
     swr_free(&p->swr_speed);
     p->swr_speed_in = 0;
     pq_clear(&p->aq);
@@ -784,6 +798,80 @@ static int ensure_swr(FileAv *p, AVFrame *fr)
     return 0;
 }
 
+static int song_fetch(void *user, double start, double seconds, int *rate, int16_t *out, int room)
+{
+    FileAv *p = user;
+    if (!p->song && p->path)
+        p->song = sing_file_open(p->path);
+    return p->song ? sing_file_fetch(p->song, start, seconds, rate, out, room) : 0;
+}
+
+/* mu held, no decoder at work. Another file, or none. */
+static void new_song(FileAv *p, const char *path, double duration)
+{
+    sing_song(p->sing, duration);
+    /* Sing's thread doesn't read any more until sound of the new file has come by. */
+    sing_file_close(p->song);
+    p->song = NULL;
+    free(p->path);
+    p->path = path ? strdup(path) : NULL;
+    p->a_next = 0;
+}
+
+/* The singer in this frame, `got` frames of it at OUT_RATE in voice_out. voiced: whether there are any.
+ * It runs for every frame, so that both ways through the resampler stay in step. */
+static void voice_of_frame(FileAv *p, AVFrame *fr, int got)
+{
+    AVChannelLayout two;
+    int n = fr->nb_samples, rate = fr->sample_rate > 0 ? fr->sample_rate : OUT_RATE, more;
+    uint8_t *to;
+    const uint8_t *from;
+    double at = frame_pts(p->fmt->streams[p->a_st], fr, p->a_next);
+    p->voiced = 0;
+    p->a_next = at + (double)n / rate;
+    if (!p->sing || !sing_possible() || got <= 0)
+        return;
+    memset(&two, 0, sizeof(two));
+    av_channel_layout_default(&two, OUT_CH);
+    if (!p->swr_two) {
+        if (swr_alloc_set_opts2(&p->swr_two, &two, AV_SAMPLE_FMT_S16, rate, &fr->ch_layout, (enum AVSampleFormat)fr->format, rate, 0, NULL) < 0 ||
+            swr_init(p->swr_two) < 0 ||
+            swr_alloc_set_opts2(&p->swr_voice, &two, AV_SAMPLE_FMT_S16, OUT_RATE, &two, AV_SAMPLE_FMT_S16, rate, 0, NULL) < 0 ||
+            swr_init(p->swr_voice) < 0)
+            swr_free(&p->swr_voice);
+    }
+    av_channel_layout_uninit(&two);
+    if (!p->swr_voice || !grow_bytes((uint8_t **)&p->two, &p->two_n, (size_t)n * 4) || !grow_bytes((uint8_t **)&p->voice, &p->voice_n, (size_t)n * 4) ||
+        !grow_bytes((uint8_t **)&p->voice_out, &p->voice_out_n, (size_t)got * 4))
+        return;
+    to = (uint8_t *)p->two;
+    n = swr_convert(p->swr_two, &to, n, (const uint8_t **)fr->extended_data, n);
+    if (n <= 0)
+        return;
+    sing_voice(p->sing, at, rate, OUT_CH, p->two, p->voice, n);
+    to = (uint8_t *)p->voice_out;
+    from = (const uint8_t *)p->voice;
+    more = swr_convert(p->swr_voice, &to, got, &from, n);
+    if (more < got)
+        memset(p->voice_out + (size_t)(more > 0 ? more : 0) * OUT_CH, 0, (size_t)(got - (more > 0 ? more : 0)) * 4);
+    p->voiced = 1;
+}
+
+/* Before the stretch: afterwards the singer's part no longer fits. */
+static void voice_early(FileAv *p, int16_t *pcm, int frames)
+{
+    if (audio_fx_plain(p->fx)) {
+        p->stretched = 0;
+        return;
+    }
+    if (!p->stretched)
+        p->sung_early = 1 - sing_get();
+    p->stretched = 1;
+    if (p->voiced)
+        sing_mix(&p->sung_early, pcm, p->voice_out, frames, OUT_CH, OUT_RATE);
+    p->voiced = 0;
+}
+
 static int ensure_speed_swr(FileAv *p, double speed)
 {
     AVChannelLayout ch;
@@ -829,7 +917,16 @@ static int ring_ms(const FileAv *p)
     return (int)((int64_t)p->ring_n * 1000 / ((int64_t)rate * fb));
 }
 
-static void ring_write(FileAv *p, const uint8_t *src, int n)
+static void ring_part(FileAv *p, int at, const uint8_t *src, const uint8_t *voice, int n)
+{
+    memcpy(p->ring + at, src, (size_t)n);
+    if (voice)
+        memcpy(p->ring + p->ring_cap + at, voice, (size_t)n);
+    else
+        memset(p->ring + p->ring_cap + at, 0, (size_t)n);
+}
+
+static void ring_write(FileAv *p, const uint8_t *src, const uint8_t *voice, int n)
 {
     while (n > 0) {
         int space, chunk;
@@ -839,18 +936,26 @@ static void ring_write(FileAv *p, const uint8_t *src, int n)
         chunk = n < space ? n : space;
         if (p->ring_w + chunk > p->ring_cap) {
             int first = p->ring_cap - p->ring_w;
-            memcpy(p->ring + p->ring_w, src, (size_t)first);
-            memcpy(p->ring, src + first, (size_t)(chunk - first));
+            ring_part(p, p->ring_w, src, voice, first);
+            ring_part(p, 0, src + first, voice ? voice + first : NULL, chunk - first);
             p->ring_w = chunk - first;
         } else {
-            memcpy(p->ring + p->ring_w, src, (size_t)chunk);
+            ring_part(p, p->ring_w, src, voice, chunk);
             p->ring_w += chunk;
         }
         p->ring_n += chunk;
         src += chunk;
+        if (voice)
+            voice += chunk;
         n -= chunk;
         pthread_cond_broadcast(&p->cv);
     }
+}
+
+static void ring_take(FileAv *p, int at, uint8_t *dst, int n)
+{
+    memcpy(dst, p->ring + at, (size_t)n);
+    sing_mix(&p->sung, (int16_t *)dst, (const int16_t *)(p->ring + p->ring_cap + at), n / ring_fb(p), ring_fb(p) / 2, p->out_rate);
 }
 
 static int ring_read(FileAv *p, uint8_t *dst, int n)
@@ -865,11 +970,11 @@ static int ring_read(FileAv *p, uint8_t *dst, int n)
             chunk = p->ring_n;
         if (p->ring_r + chunk > p->ring_cap) {
             int first = p->ring_cap - p->ring_r;
-            memcpy(dst + got, p->ring + p->ring_r, (size_t)first);
-            memcpy(dst + got + first, p->ring, (size_t)(chunk - first));
+            ring_take(p, p->ring_r, dst + got, first);
+            ring_take(p, 0, dst + got + first, chunk - first);
             p->ring_r = chunk - first;
         } else {
-            memcpy(dst + got, p->ring + p->ring_r, (size_t)chunk);
+            ring_take(p, p->ring_r, dst + got, chunk);
             p->ring_r += chunk;
         }
         p->ring_n -= chunk;
@@ -994,7 +1099,7 @@ static int start_aq(FileAv *p)
         pthread_mutex_lock(&p->mu);
         return -1;
     }
-    ring = calloc(1, (size_t)cap);
+    ring = calloc(2, (size_t)cap);
     if (!ring) {
         AudioQueueDispose(aq, true);
         pthread_mutex_lock(&p->mu);
@@ -1113,6 +1218,7 @@ static int decode_pcm(FileAv *p, uint8_t **out, int *nbytes)
         dsts[0] = tmp;
         got = swr_convert(p->swr, dsts, max_out,
                           (const uint8_t **)p->afr->extended_data, p->afr->nb_samples);
+        voice_of_frame(p, p->afr, got);
         av_frame_unref(p->afr);
         if (got <= 0)
             return 0;
@@ -1123,6 +1229,7 @@ static int decode_pcm(FileAv *p, uint8_t **out, int *nbytes)
             int nout;
             audio_fx_set_rate(p->fx, OUT_RATE);
             audio_fx_set_speed(p->fx, (float)p->speed);
+            voice_early(p, (int16_t *)tmp, got);
             if (stretched) {
                 nout = audio_fx_stretch(p->fx, (int16_t *)tmp, got, stretched, cap, OUT_CH);
                 tmp = (uint8_t *)stretched;
@@ -1179,7 +1286,7 @@ static void *a_loop(void *arg)
                 break;
             }
             if (!p->flushing)
-                ring_write(p, pcm, nbytes);
+                ring_write(p, pcm, p->voiced ? (const uint8_t *)p->voice_out : NULL, nbytes);
             pcm = NULL;
             filled++;
             if (p->dac && !p->dac_started && ring_ms(p) >= 160) {
@@ -1240,9 +1347,12 @@ static int pump_audio(FileAv *p, double clock)
         dsts[0] = tmp;
         got = swr_convert(p->swr, dsts, max_out,
                           (const uint8_t **)p->afr->extended_data, p->afr->nb_samples);
+        voice_of_frame(p, p->afr, got);
         av_frame_unref(p->afr);
         if (got <= 0)
             return 0;
+        if (p->voiced && audio_fx_plain(p->fx))
+            sing_mix(&p->sung, (int16_t *)tmp, p->voice_out, got, OUT_CH, OUT_RATE);
         if (p->fx) {
             int cap = got * 4 + 1024;
             int16_t *stretched = (int16_t *)grow_bytes(&p->pcm2, &p->pcm2_n,
@@ -1250,6 +1360,7 @@ static int pump_audio(FileAv *p, double clock)
             int nout;
             audio_fx_set_rate(p->fx, OUT_RATE);
             audio_fx_set_speed(p->fx, (float)p->speed);
+            voice_early(p, (int16_t *)tmp, got);
             if (stretched) {
                 nout = audio_fx_stretch(p->fx, (int16_t *)tmp, got, stretched, cap, OUT_CH);
                 tmp = (uint8_t *)stretched;
@@ -1560,6 +1671,7 @@ FileAv *file_av_create(void)
     pthread_cond_init(&p->cv, NULL);
     p->speed = 1.0;
     p->fx = audio_fx_create();
+    p->sing = sing_create(song_fetch, p);
     p->want_video = 1;
     p->v_need_key = 0;
     p->audio_index = -1;
@@ -1602,6 +1714,7 @@ void file_av_destroy(FileAv *p)
     p->opened = 0;
     pthread_cond_broadcast(&p->cv);
     pthread_mutex_unlock(&p->mu);
+    sing_go(p->sing);
     if (p->th_on) {
         pthread_join(p->th, NULL);
         p->th_on = 0;
@@ -1614,6 +1727,8 @@ void file_av_destroy(FileAv *p)
     stop_aq(p);
 #endif
     file_av_close(p);
+    sing_destroy(p->sing);
+    sing_file_close(p->song);
     vpipe_destroy(p->vpipe);
     vpresent_unbind(p->vp, p);
     vpresent_release(p->vp);
@@ -1622,6 +1737,10 @@ void file_av_destroy(FileAv *p)
     av_frame_free(&p->vfr);
     free(p->pcm);
     free(p->pcm2);
+    free(p->path);
+    free(p->two);
+    free(p->voice);
+    free(p->voice_out);
     for (i = 0; i < VOUT_N; i++)
         av_frame_free(&p->vout[i]);
     audio_fx_destroy(p->fx);
@@ -1678,6 +1797,7 @@ int file_av_open(FileAv *p, const char *path)
         pthread_mutex_unlock(&p->mu);
         return -1;
     }
+    new_song(p, path, p->duration);
     p->opened = 1;
     p->ended = 0;
     pthread_mutex_unlock(&p->mu);
@@ -1688,6 +1808,7 @@ void file_av_close(FileAv *p)
 {
     if (!p)
         return;
+    sing_go(p->sing);
     pthread_mutex_lock(&p->mu);
     p->opened = 0;
     p->playing = 0;
@@ -1780,6 +1901,7 @@ void file_av_seek(FileAv *p, double seconds)
     int64_t ts;
     if (!p)
         return;
+    sing_go(p->sing);
 #ifdef FILE_AV_AQ
     aq_pause_flush(p);
 #endif
@@ -1803,6 +1925,8 @@ void file_av_seek(FileAv *p, double seconds)
     while (p->a_busy)
         pthread_cond_wait(&p->cv, &p->mu);
 #endif
+    sing_seek(p->sing);
+    p->a_next = seconds;
     av_seek_frame(p->fmt, -1, ts, AVSEEK_FLAG_BACKWARD);
     if (p->adec)
         avcodec_flush_buffers(p->adec);

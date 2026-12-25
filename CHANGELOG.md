@@ -1,5 +1,22 @@
 # Changes
 
+## 1.5.0
+
+- **Sing yourself.** Beside the lyrics there is a microphone. Tap it and the singer steps back while the music
+  plays on. Draw it up or down to hear as much of the voice as you like. It works with your own files and with songs
+  from YouTube Music, on every system, and only on your device: nothing is sent anywhere. How well the voice
+  goes away depends on the song.
+- **Karaoke.** Turn your phone on its side and the words fill the screen, with the singer turned down. Three dots
+  count you in. Turn it back and the voice is as loud as before. On a computer the arrows under the lyrics do the same.
+- **Your home plays what you pick.** While Musyca Home is silent, a song or playlist you start goes to its
+  speakers by itself, and "Play here" keeps it with you. One song that the home can't play no longer stops a list.
+- **Everyone's playlists.** In a home you see the playlists of the others, by device. You can keep yours to yourself
+  in Settings, Home. This needs the new Musyca Home as well.
+- **The music goes where you go.** On Mac and iPhone, choosing another speaker, a TV or your home takes the song and
+  the list along, also when it is paused.
+- The names of the playlists made for you stand below their covers, where they can be read.
+- Musyca Home's own speakers always play the singer for now.
+
 ## 1.4.0
 
 - **Windows and Linux update themselves.** Musyca looks for a newer version once a day and says so. One tap

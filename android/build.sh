@@ -20,6 +20,10 @@ jar cf "$d/app.jar" -C "$d/classes" .
 d8 --min-api 29 --release --lib "$sdk" --output "$d/dex" "$d/app.jar"
 (cd "$d/dex" && zip -q "$d/base.apk" *.dex)
 zip -q -0 "$d/base.apk" lib/arm64-v8a/*.so
+# What tells the singer from the music. Not packed, so that it can be read right where it is
+mkdir -p "$d/assets"
+cp ../engine/sing/sing.bin "$d/assets/"
+(cd "$d" && zip -q -0 base.apk assets/sing.bin)
 zipalign -P 16 -f 4 "$d/base.apk" "$d/aligned.apk"
 ks="${KEYSTORE:-$b/test.p12}"
 pass="${KEYSTORE_PASSWORD_FILE:-$ks.password}"

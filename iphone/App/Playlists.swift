@@ -2,8 +2,48 @@ import Foundation
 import SwiftUI
 
 struct PlaylistChanges: Encodable {
+  /// What the others at home see of this device
+  struct About: Encodable {
+    let name: String
+    let mixes: [Playlist]
+  }
   let changes: [Playlist]
   let deleted: Set<UUID>
+  /// None: the others don't see this device's playlists
+  var about: About?
+  /// The version of the others' playlists that is known here
+  var house: String
+}
+
+/// Someone else at home, with their playlists and the mixes made for them.
+struct Housemate: Codable, Equatable, Identifiable {
+  let name: String
+  let lists: [Playlist]
+  let mixes: [Playlist]
+  var id: String { name }
+  var all: [Playlist] { lists + mixes }
+}
+
+struct House: Codable, Equatable {
+  var version = ""
+  /// Missing when nothing is new
+  var members: [Housemate]?
+}
+
+/// What the home answers. An older one only knows the device's own playlists.
+struct PlaylistAnswer: Decodable {
+  let own: [Playlist]
+  let house: House?
+  private enum Key: CodingKey { case own, house }
+  init(from decoder: Decoder) throws {
+    if let known = try? decoder.container(keyedBy: Key.self) {
+      own = try known.decode([Playlist].self, forKey: .own)
+      house = try known.decode(House.self, forKey: .house)
+    } else {
+      own = try decoder.singleValueContainer().decode([Playlist].self)
+      house = nil
+    }
+  }
 }
 
 enum PlaylistSheet: Identifiable {
@@ -28,7 +68,13 @@ final class PlaylistStore: ObservableObject {
   @Published var error: String?
   @Published private(set) var syncing = false
   @Published private(set) var lastIssue: String?
+  /// The others at home, as they were last seen
+  @Published private(set) var house = House()
+  var members: [Housemate] { house.members ?? [] }
+  /// The mixes of this device, for the others
+  var mixes: () -> [Playlist] = { [] }
   private var file: URL
+  private var houseFile: URL
   private var revision = 0
   private var available = true
   private var delayed: Task<Void, Never>?
@@ -42,6 +88,8 @@ final class PlaylistStore: ObservableObject {
 
   init(directory: URL = Track.directory) {
     file = directory.appendingPathComponent("playlist-store.json")
+    houseFile = directory.appendingPathComponent("household.json")
+    if let data = try? Data(contentsOf: houseFile), let known = try? JSONDecoder().decode(House.self, from: data) { house = known }
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       if FileManager.default.fileExists(atPath: file.path) {
@@ -55,7 +103,22 @@ final class PlaylistStore: ObservableObject {
     }
   }
 
+  static let sharesKey = "sharePlaylists"
+  static var shares: Bool { UserDefaults.standard.object(forKey: sharesKey) as? Bool ?? true }
+
   func list(_ id: UUID) -> Playlist? { lists.first { $0.id == id } }
+  func shared(_ id: UUID) -> (Playlist, by: String)? {
+    for member in members { if let list = member.all.first(where: { $0.id == id }) { return (list, member.name) } }
+    return nil
+  }
+
+  private func keep(_ found: House?) {
+    // A home that is older knows no others; without news only the version comes.
+    let next = found.map { $0.members == nil && $0.version == house.version ? house : $0 } ?? House()
+    guard next != house else { return }
+    house = next
+    try? JSONEncoder().encode(next).write(to: houseFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+  }
 
   private func write(_ value: Shelf) throws {
     try JSONEncoder().encode(value).write(
@@ -125,6 +188,7 @@ final class PlaylistStore: ObservableObject {
     delayed?.cancel()
     revision += 1
     lastIssue = nil
+    keep(nil)
   }
 
   func delete(_ id: UUID) {
@@ -143,9 +207,12 @@ final class PlaylistStore: ObservableObject {
       repeat {
         let version = revision
         let request = PlaylistChanges(
-          changes: lists.filter { shelf.dirty.contains($0.id) }, deleted: shelf.deleted)
-        let result = try await HomeAPI.shared.playlists(listener: shelf.listener, changes: request)
+          changes: lists.filter { shelf.dirty.contains($0.id) }, deleted: shelf.deleted,
+          about: Self.shares ? .init(name: HomeJoin.deviceName, mixes: mixes()) : nil, house: house.version)
+        let answer = try await HomeAPI.shared.playlists(listener: shelf.listener, changes: request)
+        let result = answer.own
         try Task.checkCancellation()
+        keep(answer.house)
         if version != revision { continue }
         guard Set(result.map(\.id)).count == result.count else {
           throw HomeError("Duplicate playlists in server response.")

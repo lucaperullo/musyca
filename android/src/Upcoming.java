@@ -116,7 +116,7 @@ final class Upcoming extends LinearLayout {
     void select(int pos){
         if(!unchanged()){redraw(true);return;}
         if(shared){JSONObject cmd=command("select");Store.put(cmd,"index",pos);room.send(cmd);}
-        else p.play(tracks,pos);
+        else p.jump(pos);
         if(history){history=false;redraw(true);}
     }
     void move(int pos,int to){

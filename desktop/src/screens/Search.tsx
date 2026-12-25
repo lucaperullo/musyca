@@ -31,7 +31,7 @@ export const useSearch = (text: string, wait = 360) => useLookup(text, system.se
 const sleeve = (show: { id: string; name: string; by: string; art?: string }): Track =>
   ({ key: show.id, title: show.name, artist: show.by, ext: "stream", seconds: 0, video: { id: show.id, title: show.name, artist: show.by, art: show.art, length: "" } });
 const Bones = () => <div className="bones" aria-hidden>{[0, 1, 2, 3, 4].map((i) => <div key={i}><i /><span><b /><small /></span></div>)}</div>;
-const Rows = ({ songs }: { songs: Track[] }) => <div className="rows">{songs.map((song) => <Row key={song.key} song={song} menu={() => songActions(song)} onPlay={() => (app.current?.key === song.key ? app.expand(true) : void app.play(song, songs))} />)}</div>;
+const Rows = ({ songs }: { songs: Track[] }) => <div className="rows">{songs.map((song) => <Row key={song.key} song={song} menu={() => songActions(song)} onPlay={() => (app.current?.key === song.key ? app.expand(true) : void app.play(song, songs, true, null, true))} />)}</div>;
 
 function Podcasts({ query, open }: { query: string; open: (show: Show) => void }) {
   const { recent } = useApp(), { found, busy, error, term, again } = useLookup(query, system.podcasts, nothing, 360), heard = recent.filter((it) => it.video?.podcast);

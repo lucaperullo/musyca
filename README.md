@@ -10,6 +10,8 @@ Free and open source, for Mac, Windows, Linux, iPhone and Android.</p>
 - **Your files and YouTube Music together.** Search plays the song without the video, and nobody has to
   sign in. Your own files play without internet.
 - **Lyrics that fill in as the song goes.** Loop a line, shift the timing, or bring your own `.lrc` file.
+- **Karaoke.** Turn the singer down in any song and sing yourself. On a phone, turning it on its side is enough.
+  The voice is found on your device, and nothing is sent anywhere.
 - **Discover.** Asks YouTube Music for songs like the ones you love, learns from the ones you skip, and
   goes on for as long as you listen.
 - **On your TV.** Send the video to a smart TV in the same Wi-Fi. It plays in the TV's own YouTube app, and

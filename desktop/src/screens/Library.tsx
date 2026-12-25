@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { app, useApp } from "../app";
 import { Icon } from "../icons";
 import { suggest, type Mix } from "../mixes";
-import { countText, length, matches, shuffled, type Playlist, type Track } from "../model";
+import { countText, length, matches, shuffled, type Housemate, type Playlist, type Track } from "../model";
 import { Button, contextMenu, Cover, Empty, GlassIcon, MenuButton, PlayActions, Row, SearchBox, songActions, Spinner, Title, Wash, type Item } from "../parts";
 
 const start = (song: Track, songs: Track[]) => void app.play(song, songs);
@@ -32,9 +32,9 @@ function face(mix: Mix): Track {
   }
   return mix.tracks[0];
 }
-/** A mix looks like one large record, with its name on it. */
+/** A mix looks like one large record in the app's own colours. Its name stands below, where nothing disturbs it. */
 export function MixCover({ mix, size }: { mix: Mix; size: number }) {
-  return <span className="mix-cover" style={{ width: size, height: size }}><Cover track={face(mix)} radius={0} large={size > 160} /><i /><b>{mix.name}</b></span>;
+  return <span className="mix-cover" style={{ width: size, height: size }}><Cover track={face(mix)} radius={0} large={size > 160} /><i /></span>;
 }
 export const mixMenu = (mix: Mix) => (): Item[] => [
   { label: "Play", icon: "play", run: () => start(mix.tracks[0], mix.tracks) },
@@ -43,6 +43,13 @@ export const mixMenu = (mix: Mix) => (): Item[] => [
 ];
 /** Two of them only gather what you play anyway. */
 const changing = (mix: Mix) => mix.id !== "repeat" && mix.id !== "back";
+
+/** A playlist or mix of someone else at home. It can be played and kept, not changed. */
+export const theirMenu = (list: Playlist) => (): Item[] => [
+  { label: "Play", icon: "play", disabled: !list.tracks.length, run: () => { const songs = app.resolved(list.tracks); start(songs[0], songs); } },
+  { label: "Keep as a playlist", icon: "addFilled", run: () => app.keepList(list) },
+];
+const everything = (mate: Housemate) => [...mate.lists, ...mate.mixes];
 
 /** What the home server is playing. */
 function HomeCard() {
@@ -77,7 +84,7 @@ function Output() {
 }
 
 function Songs() {
-  const { tracks, playlists, made: mixes, busy, online, home, device } = useApp();
+  const { tracks, playlists, housemates, made: mixes, busy, online, home, device } = useApp();
   const [filter, setFilter] = useState<"all" | "saved" | "home">("all"), [query, setQuery] = useState<string | null>(null);
   const list = tracks.filter((it) => matches(it, query ?? "") && (filter === "all" || (filter === "saved" ? it.saved : it.remote)));
   const menu = (song: Track) => (): Item[] => [
@@ -95,7 +102,7 @@ function Songs() {
     {busy && <p className="busy"><Spinner label={busy} /></p>}
     {query === null && mixes.length > 0 && <section className="shelf">
       <div className="heading"><h2>Made for you</h2></div>
-      <div className="strip mixes">{mixes.map((mix) => <Button key={mix.id} className="card" onClick={() => app.go("library", { kind: "mix", id: mix.id })} onContextMenu={contextMenu(mixMenu(mix))}><MixCover mix={mix} size={176} /><small>{mix.why}</small></Button>)}</div>
+      <div className="strip mixes">{mixes.map((mix) => <Button key={mix.id} className="card" onClick={() => app.go("library", { kind: "mix", id: mix.id })} onContextMenu={contextMenu(mixMenu(mix))}><MixCover mix={mix} size={176} /><b>{mix.name}</b><small>{mix.why}</small></Button>)}</div>
     </section>}
     {query === null && playlists.length > 0 && <section className="shelf own">
       <div className="heading">
@@ -110,6 +117,14 @@ function Songs() {
         ))}
       </div>
     </section>}
+    {query === null && housemates.map((mate, i) => <section key={mate.name + i} className="shelf">
+      <div className="heading"><h2>From {mate.name}</h2></div>
+      <div className="strip">{everything(mate).map((list) => (
+        <Button key={list.id} className="card" onClick={() => app.go("library", { kind: "shared", id: list.id })} onContextMenu={contextMenu(theirMenu(list))}>
+          <PlaylistCover list={list} size={148} /><b>{list.name}</b><small>{countText(list.tracks.length)} · {length(list.tracks)}</small>
+        </Button>
+      ))}</div>
+    </section>)}
     {!tracks.length ? (
       <Empty icon="queue" title={home ? "Home library" : "Your music, in one place"} action={<Button className="pill pink" disabled={!!busy} onClick={() => void app.import()}>Add Music</Button>}>
         Add audio files to keep a copy in Musyca, or find a song in Search.
@@ -135,8 +150,8 @@ function Songs() {
 const Back = ({ children }: { children: string }) => <Button className="back" onClick={() => app.go("library")}><Icon name="back" size={18} weight={2.6} />{children}</Button>;
 
 function Playlists() {
-  const { playlists } = useApp(), [query, setQuery] = useState("");
-  const found = playlists.filter((it) => it.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const { playlists, housemates } = useApp(), [query, setQuery] = useState(""), wanted = (it: Playlist) => it.name.toLowerCase().includes(query.trim().toLowerCase());
+  const found = playlists.filter(wanted);
   return <>
     <Back>Library</Back>
     <Title actions={<GlassIcon icon="add" label="New playlist" onClick={() => app.open({ kind: "new", songs: [] })} />}>Playlists</Title>
@@ -146,6 +161,14 @@ function Playlists() {
         <PlaylistCover list={list} size={64} radius={9} /><span className="names"><b>{list.name}</b><small>{countText(list.tracks.length)} · {length(list.tracks)}</small></span><Icon name="forward" size={14} />
       </Button>
     ))}
+    {housemates.map((mate, i) => ({ mate, i, lists: everything(mate).filter(wanted) })).filter((it) => it.lists.length).map(({ mate, i, lists }) => <section key={mate.name + i}>
+      <div className="heading"><h2>From {mate.name}</h2></div>
+      {lists.map((list) => (
+        <Button key={list.id} className="playlist-row" onClick={() => app.go("library", { kind: "shared", id: list.id })} onContextMenu={contextMenu(theirMenu(list))}>
+          <PlaylistCover list={list} size={64} radius={9} /><span className="names"><b>{list.name}</b><small>{countText(list.tracks.length)} · {length(list.tracks)}</small></span><Icon name="forward" size={14} />
+        </Button>
+      ))}
+    </section>)}
   </>;
 }
 
@@ -206,12 +229,31 @@ function MixPage({ mix }: { mix: Mix }) {
   </>;
 }
 
+function TheirPage({ list, by }: { list: Playlist; by: string }) {
+  const { online } = useApp(), items = app.resolved(list.tracks);
+  return <>
+    <div className="heading"><Back>Library</Back></div>
+    <div className="playlist-head">
+      <PlaylistCover list={list} size={184} radius={20} />
+      <h1>{list.name}</h1>
+      {list.detail && <p>{list.detail}</p>}
+      <p>From {by}</p>
+      <small>{countText(items.length)} · {length(items)}</small>
+    </div>
+    {items.length > 0 && <PlayActions songs={items} start={start} />}
+    <Button className="text wide" onClick={() => app.keepList(list)}><Icon name="addFilled" size={16} />Keep</Button>
+    {online && items.length > 0 && items.length <= 100 && <Button className="text wide" onClick={() => void app.addToRoom(items)}><Icon name="speakers" size={15} />Add playlist to home queue</Button>}
+    <div className="rows">{items.map((song) => <Row key={song.key} song={song} onPlay={() => start(song, items)} thumb menu={() => songActions(song)} />)}</div>
+  </>;
+}
+
 export function Library() {
   const { place, tracks, current } = useApp(), list = place.kind === "playlist" ? app.playlist(place.id) : undefined, mix = place.kind === "mix" ? app.mix(place.id) : undefined;
+  const theirs = place.kind === "shared" ? app.theirs(place.id) : undefined;
   return (
-    <div className="page" key={place.kind + (list?.id ?? mix?.id ?? "")}>
-      <Wash track={list ? list.tracks[0] : mix ? face(mix) : current ?? tracks[0]} />
-      <div className="scroll">{list ? <PlaylistPage list={list} /> : mix ? <MixPage mix={mix} /> : place.kind === "playlists" ? <Playlists /> : <Songs />}</div>
+    <div className="page" key={place.kind + (list?.id ?? mix?.id ?? theirs?.list.id ?? "")}>
+      <Wash track={list ? list.tracks[0] : theirs ? theirs.list.tracks[0] : mix ? face(mix) : current ?? tracks[0]} />
+      <div className="scroll">{list ? <PlaylistPage list={list} /> : mix ? <MixPage mix={mix} /> : theirs ? <TheirPage {...theirs} /> : place.kind === "playlists" ? <Playlists /> : <Songs />}</div>
     </div>
   );
 }

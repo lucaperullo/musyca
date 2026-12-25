@@ -46,7 +46,8 @@ final class AddSongs {
         int ticket=++job;page.removeAllViews();shown=new HashSet<>();
         if(term.isEmpty()){
             boolean first=true;
-            for(Mix m:a.db.mixes){
+            List<Mix> lists=new ArrayList<>(a.db.mixes);for(Store.Mate mate:a.db.house)lists.addAll(mate.lists);
+            for(Mix m:lists){
                 List<Song> songs=usable(m.songs);if(songs.isEmpty())continue;
                 if(first){heading("Playlists");first=false;}
                 row(m.name,songs.size()==1?"Add 1 song":"Add "+songs.size()+" songs",songs.get(0),m.id,songs);

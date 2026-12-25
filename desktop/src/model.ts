@@ -22,12 +22,18 @@ export type Track = {
 };
 
 export type Playlist = { id: string; name: string; detail: string; tracks: Track[]; picks: string[] };
+/** Someone else at home, with their playlists and the mixes made for them. */
+export type Housemate = { name: string; lists: Playlist[]; mixes: Playlist[] };
+/** `members` is missing when nothing is new. */
+export type House = { version: string; members?: Housemate[] };
 
 export type Word = { start: number; end: number; text: string; lineNumber?: number };
 
 /** The state of a home server's shared queue. */
 export type Room = {
   playing: boolean; position: number; currentIndex: number; gain: number;
+  /** How loud the singer is at home. Homes that can’t change it don’t say. */
+  voice?: number;
   queue?: string[]; tracks?: Track[]; loading?: boolean; revision?: string; sequence?: number;
   saved?: string[]; buffered?: string[]; preparing?: string[]; hearts?: Track[]; cueVersion?: number;
   /** When this arrived, by our clock. */
@@ -38,6 +44,8 @@ export type Home = { name: string; host: string; localOnly: boolean };
 export type CoreEvent = {
   token?: number; state?: string; playing?: boolean; position?: number; duration?: number;
   code?: string; message?: string; gone?: boolean;
+  /** 1 while the voice is looked for in the song, 2 when it is found, -1 when this song can’t */
+  singer?: number;
 };
 
 /** A home that announces itself. `open`: a tap is enough, no code. */
@@ -75,14 +83,18 @@ export type Bridge = {
   frame(action: "close" | "minimise" | "zoom"): Promise<void>;
   forgetHome(): Promise<void>;
   control(action: string, params?: Record<string, unknown>): Promise<Room>;
+  /** Picked music goes to the home. `fault`: it said no, or nothing. */
+  homePut(tracks: unknown[], between: boolean, before: string): Promise<{ room: Room } | { fault: "refused" | "silent" }>;
   homeSongs(): Promise<Track[]>;
   homeCues(key: string): Promise<{ words: Word[]; kind: string; plain?: string | null }>;
   homeSave(song: Track): Promise<void>;
   homeHearts(changes: unknown): Promise<{ heartVersion: number; hearts: Track[]; heartAliases?: Record<string, string> }>;
-  homePlaylists(listener: string, changes: unknown): Promise<Playlist[]>;
+  /** An older home only knows this computer's own playlists. */
+  homePlaylists(listener: string, changes: unknown): Promise<Playlist[] | { own: Playlist[]; house: House }>;
   core(command: Record<string, unknown>): void;
   playing(value: boolean, title?: string): void;
   onCore(hear: (event: CoreEvent) => void): void;
+  singer?: boolean;
   onCommand(hear: (action: string) => void): void;
   updateLook(): Promise<Found | null>;
   updateFetch(): Promise<void>;

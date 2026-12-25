@@ -175,15 +175,11 @@ struct NowPlaying: View {
   @State private var problem: String?
   @State private var lines: [[Word]] = []
   @State private var shift = 0.0
-  private func adjustmentKey(_ song: Track) -> String {
-    (library.words?.contains(where: { $0.matched == true }) == true
-      ? "vocalShift." : "lyricAdjustment.")
-      + (library.remoteTrack == nil ? player.outputKind : "server") + "." + song.id
-  }
-  private var lyricClock: Double {
-    if library.remoteTrack != nil || library.current?.video == nil { return library.elapsed }
-    return player.lyricPosition - player.lyricLatency
-  }
+  private func adjustmentKey(_ song: Track) -> String { library.lyricShiftKey(song) }
+  private var lyricClock: Double { library.lyricClock }
+  @ObservedObject private var singer = Singer.shared
+  /// The lyrics make room for the singer's volume while it is open.
+  private var singerRoom: CGFloat { library.singerCanBeTurnedDown && singer.on ? 58 : 0 }
 
   private func header(_ track: Track, wide: Bool = false) -> some View {
     HStack(spacing: 8) {
@@ -275,6 +271,10 @@ struct NowPlaying: View {
               0, lyricClock + shift)
           },
           seek: seekLyric, loop: library.remoteTrack == nil ? loopLine : nil)
+          .padding(.trailing, singerRoom)
+          .overlay(alignment: .bottomTrailing) {
+            if library.singerCanBeTurnedDown { SingerControl().padding(.bottom, 14) }
+          }
         HStack(spacing: 4) {
           outputButton("magnifyingglass", selected: findingLine) { findingLine = true }
             .accessibilityLabel("Find a line")
@@ -316,6 +316,8 @@ struct NowPlaying: View {
               }
           }
           Spacer(minLength: 0)
+          outputButton("arrow.up.left.and.arrow.down.right", selected: false) { Stage.shared.show() }
+            .accessibilityLabel("Karaoke on the whole screen")
           if library.remoteTrack == nil {
             outputButton("repeat.1", selected: player.practiceLine != nil) { loopCurrent() }
               .accessibilityLabel(player.practiceLine == nil ? "Loop line" : "Stop looping")
@@ -352,6 +354,16 @@ struct NowPlaying: View {
     }.buttonStyle(TouchFeedback(scale: 0.94))
   }
 
+  /// The home and this device, for everyone who has a home.
+  @ViewBuilder private var homeChoices: some View {
+    if library.nearby.paired {
+      ForEach(Output.allCases, id: \.self) { route in
+        Button(route.label) { Task { await library.select(route) } }
+      }
+      Divider()
+    }
+  }
+
   @ViewBuilder private var tvChoices: some View {
     if let tv = player.television {
       SwiftUI.Section(tv.name) {
@@ -376,16 +388,20 @@ struct NowPlaying: View {
         HStack(spacing: 2) {
           if player.television == nil { AirPlay().frame(width: 58, height: 44).accessibilityLabel("AirPlay") }
           Menu {
+            homeChoices
             tvChoices
           } label: {
             if let tv = player.television {
               Label(tv.name, systemImage: "tv.fill").font(.subheadline.weight(.medium)).lineLimit(1)
                 .foregroundStyle(.white).frame(minHeight: 44)
+            } else if library.nearby.paired {
+              Label(Output.phone.rawValue, systemImage: Output.deviceIcon).font(.subheadline.weight(.medium))
+                .foregroundStyle(.white.opacity(0.84)).frame(minHeight: 44)
             } else {
               Image(systemName: "tv").font(.system(size: 19, weight: .medium)).frame(width: 48, height: 44)
                 .foregroundStyle(.white.opacity(0.76)).contentShape(.rect)
             }
-          }.accessibilityLabel("Play on a TV")
+          }.accessibilityLabel(library.nearby.paired ? "Plays on" : "Play on a TV")
         }
       } else {
         if library.remoteTrack != nil { PlayHereButton(library: library) }
@@ -400,7 +416,7 @@ struct NowPlaying: View {
             library.remoteTrack != nil ? Output.house : Output.phone.rawValue,
             systemImage: library.remoteTrack != nil ? "hifispeaker.2.fill" : Output.deviceIcon
           )
-          .font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.84)).frame(
+          .font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(.white.opacity(0.84)).frame(
             minHeight: 44)
         }
       }
@@ -598,6 +614,7 @@ struct NowPlaying: View {
           }
         #endif
         .onChange(of: karaoke) { _, _ in DisplayPacing.shared.animate() }
+        .onChange(of: expanded && karaoke) { _, shown in Singer.shared.lyrics(shown: shown) }
         .onChange(of: queueVisible) { _, _ in DisplayPacing.shared.animate() }
         .onChange(of: library.words, initial: true) { _, value in
           lines = Timing.lines(value ?? [], stable: library.remoteTrack != nil)

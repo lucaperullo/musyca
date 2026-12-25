@@ -109,12 +109,13 @@ async function enter(account) {
   return status;
 }
 
-function ask(path, { body, headers = {}, timeout = 7_000, account = read() } = {}) {
+/** `timeout`: how long nothing may arrive. `within`: how long all of it may take. */
+function ask(path, { body, headers = {}, timeout = 7_000, within, account = read() } = {}) {
   return new Promise((resolve, reject) => {
     if (!account) return reject(new Error("No home server is paired."));
     const cert = new X509Certificate(Buffer.from(account.cert, "base64"));
     const request = https.request({
-      host: account.host, port: account.port, path: "/" + path, method: "POST", timeout, ca: cert.toString(),
+      host: account.host, port: account.port, path: "/" + path, method: "POST", timeout, ca: cert.toString(), ...(within && { signal: AbortSignal.timeout(within) }),
       // The name inside a home certificate is not its address; the exact certificate is what counts.
       checkServerIdentity: (_, peer) => (peer.raw.equals(cert.raw) ? undefined : new Error("This is not the paired server.")),
       headers: { ...headers, ...(account.password && { Authorization: "Basic " + Buffer.from(`iphone:${account.password}`).toString("base64") }) },
@@ -127,7 +128,7 @@ function ask(path, { body, headers = {}, timeout = 7_000, account = read() } = {
         if (answer.statusCode === 200) return resolve(data);
         let told = {};
         try { told = JSON.parse(data) ?? {}; } catch { /* not a message */ }
-        reject(Object.assign(new Error(told.error ?? "Home server unavailable."), { asks: told.ask }));
+        reject(Object.assign(new Error(told.error ?? "Home server unavailable."), { asks: told.ask, refused: true }));
       });
       answer.on("error", reject);
     });
@@ -138,18 +139,44 @@ function ask(path, { body, headers = {}, timeout = 7_000, account = read() } = {
 }
 
 const json = async (path, options) => JSON.parse(await ask(path, options));
+const jukebox = (command, limit) => json("jukebox", { body: JSON.stringify(command), ...limit });
+const songs = (limit = { timeout: 5_000 }) => json("songs", limit);
+
+/** Picked music goes to the home, within about eight seconds: `{ room }`, or `{ fault }` when it doesn't play there.
+ * `between`: a song on its own, between those the home plays. `before`: the revision of the queue it had. */
+async function put(list, between, before) {
+  const same = (a, b) => (a.video ? a.video.id === b.video?.id : a.remote === b.remote), [first] = list;
+  let fault = "silent";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try { return { room: await jukebox({ action: between ? "now" : "set", tracks: list }, { within: 5_000 }) }; } catch (error) {
+      if (error.refused) {
+        fault = "refused";
+        if (attempt) break;
+        // Its files may have changed since they were last asked for.
+        const there = new Set((await songs({ within: 5_000 }).catch(() => [])).map((it) => it.remote));
+        list = list.filter((it) => it.video || there.has(it.remote));
+        if (list[0] !== first) break;
+      } else {
+        // No answer. It may have heard it all the same.
+        const room = await jukebox({ action: "status" }, { within: 2_500 }).catch(() => null), song = room?.tracks?.[room.currentIndex];
+        if (!room) break;
+        if (room.playing && room.revision !== before && song && same(first, song)) return { room };
+      }
+    }
+  }
+  return { fault };
+}
 
 module.exports = {
   profile: () => { const it = read(); return it && { name: it.name, host: it.host, localOnly: it.localOnly }; },
   pair: async (code) => enter(invitation(code.trim())),
   look, join,
   forget() { fs.rmSync(file(), { force: true }); login = null; },
-  control: (action, params = {}) =>
-    json("jukebox", { body: JSON.stringify({ ...params, action }), timeout: action === "follow" ? 14_000 : 7_000 }),
+  control: (action, params = {}) => jukebox({ ...params, action }, { timeout: action === "follow" ? 14_000 : 7_000 }),
+  put, songs: () => songs(),
   hearts: (changes) => json("hearts", { body: JSON.stringify(changes), headers: { "Content-Type": "application/json" } }),
   playlists: (listener, changes) =>
     json("playlists", { body: JSON.stringify(changes), headers: { "Content-Type": "application/json", "X-Listener": listener }, timeout: 10_000 }),
-  songs: () => json("songs", { timeout: 5_000 }),
   cues: (key) => json("cues", { headers: { "X-Song": key }, timeout: 5_000 }),
   cover: (id) => ask("cover", { headers: { "X-Song": id } }),
   download: (id) => ask("download", { headers: { "X-Song": id }, timeout: 90_000 }),

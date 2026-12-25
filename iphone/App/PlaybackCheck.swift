@@ -30,7 +30,7 @@
         (try? await Catalog.find("Coldplay Viva La Vida").first(where: { $0.id == fallback.id }
         ))
         ?? fallback
-      await library.playOnline(song, results: [song])
+      await library.start(.online(song), in: [.online(song)])
       Task { @MainActor in
         try? await Task.sleep(for: .seconds(70))
         if active && library.current?.video?.id == song.id { library.player.pause() }

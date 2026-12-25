@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import CryptoKit
 import SwiftUI
 
@@ -164,10 +165,21 @@ final class Library: ObservableObject {
   /// The launch once more, over the open app
   @Published var replaying = false
   @Published var route = Output.automatic
+  /// Why this device is the output, for the next pick
+  var choice = OutputChoice()
+  private var quiet: AnyCancellable?
+  /// The newest pick. An older one that still waits gives up.
+  var picked: UUID?
+  /// The songs this device last sent to the home. Kept, because the home plays on when the app is closed.
+  var sent = Set(UserDefaults.standard.stringArray(forKey: "sentHome") ?? []) {
+    didSet { if sent != oldValue { UserDefaults.standard.set(Array(sent), forKey: "sentHome") } }
+  }
   @Published var remoteTrack: Track? {
     didSet { if remoteTrack == nil && joined { joined = false } }
   }
   var status: Status?
+  /// The singer's volume that is on its way to the home
+  var voiceWanted: Double?
   @Published var untimed: String?
   @Published var words: [Word]?
   @Published var matching = false
@@ -270,7 +282,11 @@ final class Library: ObservableObject {
     player.replaced = { [weak self] in self?.discovery.replaced() }
     // After the change has settled: the feed may add to the queue.
     player.moved = { [weak self] in Task { @MainActor in self?.discovery.top() } }
+    playlists.mixes = { [weak self] in self?.mixesToShare ?? [] }
     player.pressed = { [weak self] key in Task { await self?.press(key) } }
+    quiet = player.$playing.removeDuplicates().dropFirst().sink { [weak self] playing in
+      if !playing { self?.choice.heard = ProcessInfo.processInfo.systemUptime }
+    }
     do {
       if let data = UserDefaults.standard.data(forKey: "listeningHistory"),
         let saved = try? JSONDecoder().decode([Track].self, from: data)
@@ -509,7 +525,7 @@ final class Library: ObservableObject {
   private func staysHere(_ song: Track?) {
     guard let song, route == .automatic, online, !homeCanPlay(song), !(speakers.snapshot?.queue ?? []).isEmpty
     else { return }
-    route = .phone
+    stayHere()
     detachPlayer()
   }
 
@@ -527,66 +543,27 @@ final class Library: ObservableObject {
     return player.advert ? "Advert on the TV" : player.waiting && player.playing ? "Waiting for YouTube…" : song.artist
   }
 
-  /// A TV and the home server don't both play: this device leaves "home" for the TV.
+  /// A TV and the home server don't both play: this device leaves "home" for the TV, and the music goes along.
   func connectTV(_ tv: TVDevice) async {
     guard player.television?.id != tv.id else { return }
     do {
       try await player.connectTV(tv)
       guard player.television?.id == tv.id else { return }
-      route = .phone
-      detachPlayer()
+      if remoteTrack != nil { return await leaveHome(for: tv) }
+      stayHere()
       player.show(MusicNotice(title: "Connected", detail: "\(tv.name) plays the videos now", icon: "tv"))
     } catch {
       player.show(MusicNotice(title: "Couldn’t reach \(tv.name)", detail: error.localizedDescription, icon: MusicNotice.warning))
     }
   }
 
-  func play(_ song: Track, list: [Track], offset: Double = 0) async {
-    if player.television != nil { return player.play(song, in: list) }
-    guard !commandBusy else { return }
-    commandBusy = true
-    defer { commandBusy = false }
-    readLyrics(song)
-    if useHome, song.remote != nil {
-      let position = list.firstIndex(where: { $0.id == song.id }) ?? 0
-      let items = Array(list.dropFirst(position).filter { $0.remote != nil }.prefix(100))
-      do {
-        player.stop()
-        let result = try await api.control("set", ["id": items.compactMap(\.remote)])
-        follow(result)
-        if offset > 0 { try await remoteSeek(offset) }
-        if !song.saved { Task { await self.save(song) } }
-        return
-      } catch {
-        problem = error.localizedDescription
-        return
-      }
-    }
-    if remoteTrack != nil {
-      remoteTrack = nil
-      status = nil
-    }
-    if !song.saved && online { await save(song, quiet: true) }
-    guard song.saved else { return await playAway(song, list: list, offset: offset) }
-    player.play(song, in: list.filter(\.saved))
-    if offset > 0 { player.seek(offset) }
-  }
-
-  func playOnline(_ video: Video, results: [Video]) async {
-    if useHome && !localHostOnly {
-      await playHosted(.online(video))
-      return
-    }
-    if remoteTrack != nil {
-      remoteTrack = nil
-      status = nil
-    }
-    let track = Track.online(video)
-    player.play(track, in: results.map(Track.online))
-  }
-
   /// Another output, chosen by hand: the music goes along, as with any other speaker.
   func select(_ output: Output) async {
+    // A song that is still on its way arrives first.
+    for _ in 0..<250 {
+      guard commandBusy && handing == nil else { break }
+      try? await Task.sleep(for: .milliseconds(40))
+    }
     if output != .phone, remoteTrack == nil, player.current != nil { return await playThere(output) }
     player.leaveTV()
     if output == .phone { return await playHere() }
@@ -664,7 +641,7 @@ final class Library: ObservableObject {
     }
     // A home that comes into reach never takes away a song that plays here.
     if arrived && player.current != nil && player.playing {
-      route = .phone
+      stayHere()
       speakers.snapshot = value
       if remoteTrack != nil { detachPlayer() }
       player.show(
@@ -702,7 +679,7 @@ final class Library: ObservableObject {
         return
       }
     }
-    if status?.playing != value.playing || status?.gain != value.gain
+    if status?.playing != value.playing || status?.gain != value.gain || status?.voice != value.voice
       || status?.loading != value.loading || status?.currentIndex != value.currentIndex
       || status?.sequence != value.sequence
     {
@@ -748,17 +725,17 @@ final class Library: ObservableObject {
 
   func toggle() async {
     if let song = current, song.video == nil, !playing, useHome != (remoteTrack != nil) {
-      await play(tracks.first(where: { $0.id == song.id }) ?? song, list: tracks, offset: elapsed)
+      await start(tracks.first(where: { $0.id == song.id }) ?? song, in: tracks, offset: elapsed)
     } else if remoteTrack != nil {
       await command(playing ? "stop" : "start")
     } else if current == nil, let song = resumable {
-      await play(song, list: song.video == nil ? tracks : recent.filter { $0.video != nil })
+      await start(song, in: song.video == nil ? tracks : recent.filter { $0.video != nil })
     } else {
       player.toggle()
     }
   }
 
-  private func remoteSeek(_ time: Double) async throws {
+  func remoteSeek(_ time: Double) async throws {
     receiveSpeakerState(
       try await api.control(
         "skip", ["index": max(0, status?.currentIndex ?? 0), "offset": Int(time)]))

@@ -7,13 +7,15 @@ settings:
     SWIFT_VERSION: "5.0"
     "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: 1.4.0
-    CURRENT_PROJECT_VERSION: 6
+    MARKETING_VERSION: 1.5.0
+    CURRENT_PROJECT_VERSION: 7
 targets:
   Musyca:
     type: application
     platform: iOS
-    sources: [App]
+    sources:
+      - App
+      - { path: ../engine/sing/sing.bin, buildPhase: resources }
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.lucaperullo.musyca
@@ -40,7 +42,7 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UIBackgroundModes: [audio]
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSBonjourServices: [_musyca._tcp, _googlecast._tcp]
         LSApplicationQueriesSchemes: [altstore, sidestore]
         NSLocalNetworkUsageDescription: Finds music servers and TVs on your network.

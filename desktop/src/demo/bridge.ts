@@ -109,6 +109,7 @@ async function control(action: string, { sequence, index = 0, to = 0, offset = 0
   else if (action === "skip") put(index, offset);
   else if (action === "select") { room.playing = true; put(index); }
   else if (action === "set") { room.tracks = songs; room.playing = true; put(0); }
+  else if (action === "now") { room.tracks.splice(at + 1, 0, ...songs); room.playing = true; put(at + 1); }
   else if (action === "add") room.tracks.push(...songs);
   else if (action === "insert") room.tracks.splice(at + 1, 0, ...songs);
   else if (action === "trim") room.tracks.splice(at + 1);
@@ -144,6 +145,7 @@ export const bridge: Bridge = {
     const own = tracks.map((it, i): Video => ({ ...catalogue.find((song) => song.art === tracks[i].key)!, id: it.key, title: it.title, artist: it.artist, art: it.key }));
     return [...catalogue, ...own].filter((it) => matches(it as unknown as Track, text));
   },
+  homePut: async (sent, between) => ({ room: await control(between ? "now" : "set", { tracks: sent as Track[] }) as Room }),
   control: control as Bridge["control"], homeCues: async () => ({ words: [], kind: "instrumental" }),
   homeHearts: async (wish) => {
     const { imports, changes } = wish as Wishes;

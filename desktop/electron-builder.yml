@@ -5,9 +5,11 @@ directories: { output: out, buildResources: build }
 files: [dist/**, electron/**, build/icon.png]
 extraResources:
   - { from: "../engine/out/${os}-${arch}", to: core }
+  - { from: ../engine/sing/sing.bin, to: core/sing.bin }
   - { from: ../LICENSE, to: LICENSE.txt }
   - { from: ../NOTICE.md, to: NOTICE.md }
   - { from: ../engine/COPYING.LGPLv2.1, to: licences/FFmpeg.txt }
+  - { from: ../engine/sing/LICENSE, to: licences/Spleeter.txt }
   - { from: node_modules/@fontsource-variable/inter/LICENSE, to: licences/Inter.txt }
   - { from: node_modules/@fontsource/open-runde/LICENSE, to: licences/Open-Runde.txt }
 electronLanguages: [en-US]

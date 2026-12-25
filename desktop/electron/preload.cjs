@@ -18,9 +18,11 @@ contextBridge.exposeInMainWorld("musyca", {
   ...Object.fromEntries([
     "start", "remember", "import", "lyricsFile", "forgetSong", "search", "neighbours", "podcasts", "show", "lyrics", "share",
     "tvFind", "tvLink", "tvConnect", "tvDo",
-    "pair", "homeLook", "frame", "homeJoin", "forgetHome", "control", "homeSongs", "homeCues", "homeSave", "homeHearts", "homePlaylists",
+    "pair", "homeLook", "frame", "homeJoin", "forgetHome", "control", "homePut", "homeSongs", "homeCues", "homeSave", "homeHearts", "homePlaylists",
     "updateLook", "updateFetch", "updateInstall", "updatePage",
   ].map((name) => [name, ask(name)])),
+  /** The singer of a song can be turned down */
+  singer: true,
   core: (command) => ipcRenderer.send("core", command),
   playing: (value, title) => ipcRenderer.send("playing", value, title),
   onCore: hear("core"), onCommand: hear("command"), onTV: hear("tv"), onImporting: hear("importing"), onUpdate: hear("update"),

@@ -3,7 +3,7 @@ import { app, useApp } from "../app";
 import { Icon } from "../icons";
 import { countText, type Track } from "../model";
 import { Button, carried, contextMenu, MenuButton } from "../parts";
-import { mixMenu, PlaylistCover, playlistMenu } from "./Library";
+import { mixMenu, PlaylistCover, playlistMenu, theirMenu } from "./Library";
 import { outputs } from "./Player";
 
 /** Takes a song that is dropped here. */
@@ -17,7 +17,7 @@ function Drop({ take, className = "", children, ...rest }: { take?: (song: Track
 
 /** Your music, always at hand where there is room for it: playlists, what was made for you, and where it plays. */
 export function Side() {
-  const { playlists, made: mixes, tab, place, tv, home, homes, joining, atHome, shared, device, fetching } = useApp();
+  const { playlists, housemates, made: mixes, tab, place, tv, home, homes, joining, atHome, shared, device, fetching } = useApp();
   const at = (kind: string, id: string) => tab === "library" && place.kind === kind && "id" in place && place.id === id;
   const where = tv ? tv.name : atHome ? home!.name : `This ${device}`;
   return (
@@ -35,6 +35,11 @@ export function Side() {
             <Button key={mix.id} className="shelf-row" aria-current={at("mix", mix.id) || undefined} onClick={() => app.go("library", { kind: "mix", id: mix.id })} onContextMenu={contextMenu(mixMenu(mix))}>
               <PlaylistCover list={mix} size={38} radius={8} /><span className="names"><b>{mix.name}</b><small>{countText(mix.tracks.length)}</small></span></Button>
           ))}</>}
+        {housemates.map((mate, i) => <section key={mate.name + i}><div className="heading"><h2>From {mate.name}</h2></div>
+          {[...mate.lists, ...mate.mixes].map((list) => (
+            <Button key={list.id} className="shelf-row" aria-current={at("shared", list.id) || undefined} onClick={() => app.go("library", { kind: "shared", id: list.id })} onContextMenu={contextMenu(theirMenu(list))}>
+              <PlaylistCover list={list} size={38} radius={8} /><span className="names"><b>{list.name}</b><small>{countText(list.tracks.length)}</small></span></Button>
+          ))}</section>)}
       </div>
       <div className="plays-on">
         <MenuButton className="shelf-row" aria-label="Where music plays" items={outputs}>

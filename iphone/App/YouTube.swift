@@ -127,7 +127,7 @@ struct MusicSearch: View {
           return
         }
         Task {
-          await library.playOnline(item, results: results)
+          await library.start(song, in: results.map(Track.online), alone: true)
           expanded = library.current?.id == song.id
         }
       }

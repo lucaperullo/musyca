@@ -921,6 +921,20 @@ static int fifo_to_s16(float *src, int *src_n, int16_t *out, int out_cap, int nc
     return n;
 }
 
+int audio_fx_plain(AudioFx *fx)
+{
+    float pitch, tempo;
+    int plain;
+    if (!fx)
+        return 1;
+    pthread_mutex_lock(&fx->mu);
+    pitch = fx->pitch < 0.5f ? 0.5f : fx->pitch > 2.f ? 2.f : fx->pitch;
+    tempo = fx->speed / pitch;
+    plain = fabsf(pitch - 1.f) < 0.005f && fabsf(tempo - 1.f) < 0.005f && fx->path == 0 && fx->in_n == 0;
+    pthread_mutex_unlock(&fx->mu);
+    return plain;
+}
+
 int audio_fx_stretch(AudioFx *fx, const int16_t *in, int in_frames, int16_t *out, int out_cap, int ch)
 {
     float pitch, speed, tempo;

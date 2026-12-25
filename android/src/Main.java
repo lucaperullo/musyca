@@ -2,6 +2,7 @@ package io.github.lucaperullo.musyca;
 
 import android.app.*;
 import android.content.*;
+import android.content.pm.ActivityInfo;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.os.*;
@@ -17,7 +18,7 @@ public class Main extends UI {
     float lensCenter=-1,lensLift;
     long pressedTabAt;
     Glass shell;LiquidRoot root;ScrollView scroll;
-    LinearLayout body,results;HorizontalScrollView shelf,madeShelf;
+    LinearLayout body,results;final List<HorizontalScrollView> shelves=new ArrayList<>();
     Panel panel;
     Speakers speakers;
     Alerts alerts;
@@ -64,19 +65,66 @@ public class Main extends UI {
             int a=insets.getSystemWindowInsetTop(),z=insets.getSystemWindowInsetBottom();
             if(Build.VERSION.SDK_INT>=30){Insets safe=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());a=safe.top;z=safe.bottom;}
             int t=Math.round(a/getResources().getDisplayMetrics().density),bt=Math.round(z/getResources().getDisplayMetrics().density);
+            if(sideways())return insets;
             if(t!=top||bt!=bottom){top=t;bottom=bt;v.post(()->render(false));}
             return insets;
         });
         root.addOnLayoutChangeListener((v,l,t,r,bottomEdge,ol,ot,or,ob)->{
             float scale=getResources().getDisplayMetrics().density;
             int w=Math.round(v.getWidth()/scale),h=Math.round(v.getHeight()/scale);
+            if(sideways())return;
             if(w>0&&h>0&&(w!=sw||sh==0)){sw=w;sh=h;render(false);}
         });
         connected=bindService(new Intent(this,Playback.class),connection,BIND_AUTO_CREATE);
         if(Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0,this::back);
     }
+    // ---- Karaoke across the whole screen
+    Stage stage;
+    /** Asked for with the button while the phone stands, or closed by hand while it lies on its side */
+    private boolean stageAsked,stageClosed;
+    private int turns=-2;
+    private OrientationEventListener tilt;
+    boolean sideways(){return getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE;}
+    /** Which ways the screen may turn right now: with a song also on its side, if the phone's own setting lets it. */
+    void turns(){
+        boolean song=player!=null&&player.song!=null&&!player.song.podcast;
+        if(!song)stageAsked=false;
+        int way=stageAsked?ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE:
+            song&&!stageClosed&&settingsPanel==null?ActivityInfo.SCREEN_ORIENTATION_USER:ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+        if(way!=turns){turns=way;setRequestedOrientation(way);}
+        boolean watch=visible&&(stageAsked||stageClosed);
+        if(watch&&tilt==null)tilt=new OrientationEventListener(this){public void onOrientationChanged(int angle){
+            if(angle<0)return;
+            boolean side=angle>65&&angle<115||angle>245&&angle<295,up=angle<25||angle>335;
+            if(up&&stageClosed){stageClosed=false;turns();}
+            // The phone's own setting decides again once it lies as the picture does.
+            if(side&&stageAsked&&android.provider.Settings.System.getInt(getContentResolver(),"accelerometer_rotation",0)==1){stageAsked=false;turns();}
+        }};
+        if(tilt!=null){if(watch)tilt.enable();else tilt.disable();}
+    }
+    void askStage(boolean open){stageAsked=open;stageClosed=!open;turns();}
+    public void onConfigurationChanged(android.content.res.Configuration now){
+        super.onConfigurationChanged(now);
+        if(sideways()&&player!=null&&player.song!=null){
+            if(stage==null){
+                getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(),0);
+                stage=new Stage(this);root.addView(stage,new FrameLayout.LayoutParams(-1,-1));bars(false);
+            }
+        }else if(stage!=null){
+            Stage old=stage;stage=null;root.removeView(old);old.closed();bars(true);
+            if(expanded)panel.update();else render(false);
+        }else if(!sideways()&&sw>0&&Math.abs(now.screenWidthDp-sw)>8)recreate();
+    }
+    private void bars(boolean shown){
+        if(Build.VERSION.SDK_INT>=30){
+            WindowInsetsController c=getWindow().getInsetsController();if(c==null)return;
+            c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            if(shown)c.show(WindowInsets.Type.systemBars());else c.hide(WindowInsets.Type.systemBars());
+        }else getWindow().getDecorView().setSystemUiVisibility(shown?1792:1792|View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    }
     public void onBackPressed(){back();}
     void back(){
+        if(stage!=null){askStage(false);return;}
         if(settingsPanel!=null){settingsPanel.close();return;}
         if(expanded){if(panel.mode!=0)panel.mode(0);else closePlayer();}
         else if(picking!=null){detail=picking;picking=null;tab=0;query="";render(true);}
@@ -89,13 +137,15 @@ public class Main extends UI {
     }
     final Runnable refresh=new Runnable(){public void run(){if(db!=null&&db.paired())sync(false);handler.postDelayed(this,20000);}};
     protected void onResume(){super.onResume();visible=true;if(player!=null)player.room.visible(true);if(feed!=null)feed.maybeLoad();handler.post(monitor);handler.postDelayed(refresh,15000);handler.post(offer);if(tab==0)makeMixes();showLost();Updates.back(this);if(player!=null)handler.postDelayed(()->{if(visible&&player!=null)Updates.look(this,false);},9000);}
-    protected void onPause(){visible=false;if(player!=null)player.room.visible(false);handler.removeCallbacks(monitor);handler.removeCallbacks(refresh);super.onPause();}
+    protected void onPause(){visible=false;if(tilt!=null)tilt.disable();if(player!=null)player.room.visible(false);handler.removeCallbacks(monitor);handler.removeCallbacks(refresh);super.onPause();}
     Song drawnSong;
     boolean drawnPlaying,drawnOnline;
     String drawnLine="";
     int drawnRoute=-1;
     void update(){
         if(player==null)return;
+        turns();
+        if(stage!=null){if(player.song!=null)stage.update();dirtyUI=true;if(!expanded)drawnSong=null;return;}
         if(settingsPanel!=null)settingsPanel.update();
         if(player.song==null&&expanded)closePlayer();
         boolean changed=!Objects.equals(drawnSong,player.song)||drawnPlaying!=player.playing||
@@ -108,26 +158,34 @@ public class Main extends UI {
         if(!db.paired()||db.syncing)return;
         db.syncing=true;int version=db.version,era=db.era;
         JSONArray changes=new JSONArray();for(Mix m:db.mixes)if(db.dirty.contains(m.id))changes.put(m.json());
-        JSONObject req=Store.obj("changes",changes,"deleted",new JSONArray(db.deleted));
+        JSONObject req=Store.obj("changes",changes,"deleted",new JSONArray(db.deleted),"house",db.houseVersion),about=db.about();
+        if(about!=null)Store.put(req,"about",about);
         List<Song> local=new ArrayList<>(db.files);
         Store.serial.execute(()->{
             try{
                 Set<String> uploaded=new HashSet<>();
                 for(Song s:local)if(s.pending){if(!s.key.equals(new JSONObject(db.home("upload",null,s)).getString("key")))throw new IOException("Upload verification failed");uploaded.add(s.key);}
                 List<Song> files=Song.read(new JSONArray(db.home("songs",null,null)));
-                List<Mix> lists=Mix.read(new JSONArray(db.home("playlists",req,null)));
+                // An older home only sends this device's own playlists.
+                Object answer=new JSONTokener(db.home("playlists",req,null)).nextValue();
+                JSONObject both=answer instanceof JSONObject?(JSONObject)answer:null;
+                List<Mix> lists=Mix.read(both==null?(JSONArray)answer:both.getJSONArray("own"));
                 runOnUiThread(()->{
                     if(era!=db.era)return;
                     boolean needs=!db.online||files.size()!=db.files.size()||!uploaded.isEmpty()||!files.containsAll(db.files);
                     db.online=true;db.syncing=false;
                     for(Song s:db.files)if(!files.contains(s)&&db.file(s).exists()){if(uploaded.contains(s.key))s.pending=false;files.add(s);}
                     db.files.clear();db.files.addAll(files);
+                    if(db.keepHouse(both==null?null:both.optJSONObject("house"))){
+                        needs=true;
+                        if(detail instanceof Store.Theirs)detail=db.theirs(detail.id);
+                    }
                     if(db.version==version){
                         boolean diff=lists.size()!=db.mixes.size();
                         if(!diff)for(int i=0;i<lists.size();i++)if(!lists.get(i).json().toString().equals(db.mixes.get(i).json().toString())){diff=true;break;}
                         if(diff&&picking==null){
                             db.mixes.clear();db.mixes.addAll(lists);
-                            if(detail!=null&&!(detail instanceof Store.Made))detail=lists.stream().filter(m->m.id.equals(detail.id)).findFirst().orElse(null);
+                            if(detail!=null&&detail.own())detail=lists.stream().filter(m->m.id.equals(detail.id)).findFirst().orElse(null);
                             needs=true;
                         }
                         db.dirty.clear();db.deleted.clear();
@@ -151,12 +209,13 @@ public class Main extends UI {
     }
     void render(boolean reset){
         if(db==null||sw==0||isDestroyed())return;
-        int y=reset||scroll==null?0:scroll.getScrollY(),xx=reset||shelf==null?0:shelf.getScrollX(),xm=reset||madeShelf==null?0:madeShelf.getScrollX();
+        int y=reset||scroll==null?0:scroll.getScrollY();
+        List<Integer> across=new ArrayList<>();if(!reset)for(HorizontalScrollView s:shelves)across.add(s.getScrollX());
         DiscoveryList oldFeed=feed;
         feed=null;
         scroll=new ScrollView(this);scrollRate(scroll);scroll.setVerticalScrollBarEnabled(false);
         body=box(false);body.setPadding(dp(20),dp(Math.max(top+8,Math.round(sh*.075f))),dp(20),dp(bottom+(player.song==null?112:186)));
-        scroll.addView(body);shelf=madeShelf=null;
+        scroll.addView(body);shelves.clear();
         List<Song> source=detail!=null?detail.songs:tab==0?db.files:tab==1?suggestions:tab==2?db.hearts:db.recent;
         if(tab!=1||detail!=null)Design.wash(this,db,scroll,source.isEmpty()?null:source.get(0),false);
         if(detail!=null)playlist();else{
@@ -222,11 +281,11 @@ public class Main extends UI {
             }
         }
         shell.install(scroll,dock());
-        ScrollView target=scroll;HorizontalScrollView row=shelf,made=madeShelf;
+        ScrollView target=scroll;List<HorizontalScrollView> rows=new ArrayList<>(shelves);
         target.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener(){
             public boolean onPreDraw(){
                 if(target.getViewTreeObserver().isAlive())target.getViewTreeObserver().removeOnPreDrawListener(this);
-                if(scroll==target){target.scrollTo(0,y);if(row!=null)row.scrollTo(xx,0);if(made!=null)made.scrollTo(xm,0);}
+                if(scroll==target){target.scrollTo(0,y);for(int i=0;i<Math.min(rows.size(),across.size());i++)rows.get(i).scrollTo(across.get(i),0);}
                 return true;
             }
         });
@@ -278,13 +337,10 @@ public class Main extends UI {
         gap(body,db.online?15:13);
         if(!db.made.isEmpty()&&(!db.hearts.isEmpty()||!db.plays.isEmpty())){
             add(body,text("Made for you",23,WHITE,700),-1,48);gap(body,11);
-            LinearLayout cards=horizontal();madeShelf=shelf;shelf=null;
+            LinearLayout cards=horizontal();
             List<Song> faces=faces();
             for(int i=0;i<db.made.size();i++){
-                Store.Made m=db.made.get(i);
-                LinearLayout card=add(cards,tap(box(false),()->{detail=m;render(true);}),162,-2,0,0,14,0);card.setContentDescription(m.name+". "+m.detail);
-                add(card,record(m,faces.get(i),162),162,162);gap(card,8);
-                TextView why=add(card,text(m.detail,12,GREY,420),-1,-2,0,2,0,0);why.setSingleLine(false);why.setMaxLines(2);
+                Store.Made m=db.made.get(i);onShelf(cards,m,record(faces.get(i)),162,m.detail);
             }
             gap(body,19);
         }
@@ -295,20 +351,30 @@ public class Main extends UI {
         if(db.mixes.isEmpty()){
             TextView t=add(body,tap(label("＋   Create your first playlist",16,WHITE),()->editName(null,List.of())),-1,76);t.setBackground(shape(SOFT,dp(18),0));
         }else{
-            LinearLayout shelfRow=horizontal();for(Mix m:db.mixes){
-                LinearLayout card=add(shelfRow,tap(box(false),()->{detail=m;render(true);}),148,-2,0,0,14,0);
-                add(card,mosaic(m,148),148,148);gap(card,8);
-                add(card,text(m.name,15,WHITE,600),-1,20);add(card,text(summary(m),12,GREY,420),-1,18);
-                card.setOnLongClickListener(v->{options(m);return true;});
-            }
+            LinearLayout row=horizontal();
+            for(Mix m:db.mixes)onShelf(row,m,mosaic(m,148),148,summary(m)).setOnLongClickListener(v->{options(m);return true;});
         }
         gap(body,19);
+        for(Store.Mate mate:db.house){
+            add(body,text("From "+mate.name,23,WHITE,700),-1,48);gap(body,11);
+            LinearLayout row=horizontal();for(Mix m:mate.lists)onShelf(row,m,mosaic(m,148),148,summary(m));
+            gap(body,19);
+        }
         LinearLayout h=add(body,box(true),-1,49);
         add(h,text(new String[]{"Songs","On this phone","Home server"}[filter],23,WHITE,700),0,-1);
         add(h,button("Find in library",R.drawable.ic_search,WHITE,11,()->{query="";findLibrary=!findLibrary;render(false);}),44,44);
         add(h,button("Filter",R.drawable.ic_list_filter,WHITE,10,()->menu("Library",i->{filter=i;render(false);},"All songs","On this phone","Home server")),44,44);
         if(findLibrary)searchBox("Find in Library");else results=add(body,box(false),-1,-2);
         libraryRows();
+    }
+    /** A cover with what it is below, in letters that can be read on every background */
+    LinearLayout onShelf(LinearLayout row,Mix m,View picture,int size,String detail){
+        LinearLayout card=add(row,tap(box(false),()->{this.detail=m;render(true);}),size,-2,0,0,14,0);card.setContentDescription(m.name+". "+detail);
+        ((LinearLayout.LayoutParams)card.getLayoutParams()).gravity=Gravity.TOP;
+        add(card,picture,size,size);gap(card,9);
+        TextView name=add(card,text(m.name,16,WHITE,640),-1,-2),line=add(card,text(detail,13,PALE,460),-1,-2,0,2,0,0);
+        for(TextView t:new TextView[]{name,line}){t.setSingleLine(false);t.setMaxLines(2);t.setEllipsize(android.text.TextUtils.TruncateAt.END);}
+        return card;
     }
     boolean findLibrary,findFavourites;
     void libraryRows(){
@@ -319,7 +385,7 @@ public class Main extends UI {
     }
     String summary(Mix m){int secs=0;for(Song s:m.songs)secs+=s.seconds;return m.songs.size()+(m.songs.size()==1?" song":" songs")+" · "+(secs>=3600?secs/3600+"h ":"")+(secs/60%60)+" min";}
     LinearLayout horizontal(){
-        shelf=add(body,new HorizontalScrollView(this),-1,-2,-20,0,-20,0);shelf.setHorizontalScrollBarEnabled(false);scrollRate(shelf);
+        HorizontalScrollView shelf=add(body,new HorizontalScrollView(this),-1,-2,-20,0,-20,0);shelves.add(shelf);shelf.setHorizontalScrollBarEnabled(false);scrollRate(shelf);
         LinearLayout l=box(true);pad(l,20,0);shelf.addView(l);return l;
     }
     private List<Song> soon=List.of();
@@ -347,7 +413,6 @@ public class Main extends UI {
             int index=i;Song s=group.get(i);boolean picked=picking!=null&&picking.songs.contains(s);
             LinearLayout row=add(parent,tap(box(true),()->{
                 if(picking!=null){if(!picked){picking.songs.add(s);save(picking);resultsView();}}
-                else if(tab==3&&db.online&&player.route!=1){player.now(s);openPlayer();}
                 else if(tab==1&&detail==null&&feed!=null){
                     int offset=feed.shown.indexOf(s);
                     if(offset>=0)playMix(new ArrayList<>(feed.shown.subList(offset,feed.shown.size())),0);
@@ -474,7 +539,7 @@ public class Main extends UI {
     }
     /** `picked`: this very song was tapped, and not the button for the whole list */
     void play(List<Song> songs,int i,Playback.Source source,boolean picked){
-        player.source=source;if(picked)player.play(songs,i);else player.playAll(songs);openPlayer();
+        player.source=source;if(picked)player.play(songs,i,tab==3&&show==null);else player.playAll(songs);openPlayer();
         if(tab==1&&i>=0&&i<songs.size()){
             Song choice=songs.get(i);
             handler.postDelayed(()->{
@@ -758,11 +823,13 @@ public class Main extends UI {
         else render(true);
     }
     void listMenu(){
-        List<String> names=new ArrayList<>();names.add("＋ New playlist");for(Mix m:db.mixes)names.add(m.name);
-        menu("Playlists",names,i->{if(i==0)editName(null,List.of());else{detail=db.mixes.get(i-1);render(true);}});
+        List<String> names=new ArrayList<>();names.add("＋ New playlist");
+        List<Mix> lists=new ArrayList<>(db.mixes);for(Mix m:lists)names.add(m.name);
+        for(Store.Mate mate:db.house)for(Mix m:mate.lists){lists.add(m);names.add(m.name+"  ·  "+mate.name);}
+        menu("Playlists",names,i->{if(i==0)editName(null,List.of());else{detail=lists.get(i-1);render(true);}});
     }
     void playlist(){
-        Mix m=detail;boolean own=!(m instanceof Store.Made);
+        Mix m=detail;boolean own=m.own();
         LinearLayout line=add(body,box(true),-1,50);
         add(line,circle("Back",R.drawable.ic_chevron_left,false,this::back),43,43);
         add(line,new Space(this),0,1);
@@ -773,20 +840,21 @@ public class Main extends UI {
         gear(line);
         LinearLayout cover=add(body,box(false),-1,-2);cover.setGravity(Gravity.CENTER_HORIZONTAL);
         int shelved=db.made.indexOf(m);
-        add(cover,shelved<0?mosaic(m,184):record(m,faces().get(shelved),200),shelved<0?184:200,shelved<0?184:200,0,6,0,15);
-        add(cover,label(m.name,27,WHITE),-1,38);
-        if(!m.detail.isEmpty()){TextView t=add(cover,label(m.detail,14,GREY),-1,-2,7,5,7,5);t.setSingleLine(false);}
-        add(cover,label(summary(m),13,GREY),-1,27);gap(body,11);
+        add(cover,shelved<0?mosaic(m,184):record(faces().get(shelved)),shelved<0?184:200,shelved<0?184:200,0,6,0,15);
+        TextView name=add(cover,label(m.name,27,WHITE),-1,-2);name.setSingleLine(false);name.setMaxLines(3);
+        String about=m instanceof Store.Theirs?(m.detail.isEmpty()?"":m.detail+"\n")+"From "+((Store.Theirs)m).by:m.detail;
+        if(!about.isEmpty()){TextView t=add(cover,label(about,14,PALE),-1,-2,7,5,7,5);t.setSingleLine(false);}
+        add(cover,label(summary(m),13,PALE),-1,27);gap(body,11);
         if(db.online&&!m.songs.isEmpty()&&m.songs.size()<=100)
             add(body,tintButton(tap(label("＋  Add playlist to home queue",15,PINK),()->speakers.add(m.songs,false)),1),-1,40,18,0,18,0);
         if(!m.songs.isEmpty())actions(body,m.songs);
         if(!own){
             LinearLayout more=add(body,box(true),-1,44,0,0,0,10);
-            for(int i=0;i<2;i++){
+            for(int i=0;i<(m instanceof Store.Made?2:1);i++){
                 boolean again=i==1;
                 TextView t=add(more,tap(label(!again?"Keep":player.making?"Finding songs…":"New songs",15,PINK),()->{if(again)Maker.make(player,m.id);else keep(m);}),0,44);
                 t.setBackground(shape(SOFT,dp(22),0));t.setEnabled(!again||!player.making);
-                if(!again)gap(more,12);
+                if(!again&&m instanceof Store.Made)gap(more,12);
             }
         }
         if(!m.picks.isEmpty()){
@@ -797,18 +865,11 @@ public class Main extends UI {
         songs(body,m.songs,false);
         if(own){add(body,tap(label("⊕  Add songs",17,PINK),()->addSongs(m)),-1,56);goesWell(m);}
     }
-    /** A made playlist looks like one large record, with its name on it */
-    View record(Mix m,Song face,int size){
+    /** A made playlist looks like one large record in the app's own colours. Its name stands below, where nothing disturbs it. */
+    View record(Song face){
         FrameLayout f=new FrameLayout(this);f.addView(cover(face,16),new FrameLayout.LayoutParams(-1,-1));
-        for(int i=0;i<2;i++){
-            android.graphics.drawable.GradientDrawable shade=i==0?
-                new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,new int[]{0x4dff5f50,0x42c0148f}):
-                new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0,0x4d14060e,0xd614060e});
-            if(i==1)shade.setColors(new int[]{0,0x4d14060e,0xd614060e},new float[]{.34f,.56f,1});
-            shade.setCornerRadius(dp(16));View layer=new View(this);layer.setBackground(shade);f.addView(layer,new FrameLayout.LayoutParams(-1,-1));
-        }
-        TextView name=text(m.name,size*.105f,WHITE,720);name.setSingleLine(false);name.setMaxLines(3);
-        FrameLayout.LayoutParams at=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);int edge=dp(size*.08f);at.setMargins(edge,0,edge,edge);f.addView(name,at);
+        android.graphics.drawable.GradientDrawable shade=new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,new int[]{0x4dff5f50,0x42c0148f});
+        shade.setCornerRadius(dp(16));View layer=new View(this);layer.setBackground(shade);f.addView(layer,new FrameLayout.LayoutParams(-1,-1));
         return f;
     }
     /** The picture of each made playlist, all of them different */
@@ -902,7 +963,7 @@ public class Main extends UI {
             a.add(db.dislikes.contains(s.key)?"Allow this song again":"Dislike");
             if(!Dislikes.who(s.artist).isEmpty()&&!db.dislikes.artists.containsKey(Dislikes.who(s.artist)))a.add(never);
         }
-        if(detail!=null&&!(detail instanceof Store.Made)&&detail.songs.contains(s)&&!expanded){a.add("Move up");a.add("Move down");a.add("Remove from playlist");}
+        if(detail!=null&&detail.own()&&detail.songs.contains(s)&&!expanded){a.add("Move up");a.add("Move down");a.add("Remove from playlist");}
         if(expanded){a.add("Find a line");a.add("Import timed lyrics");a.add("Sleep timer");a.add("Stop playback");}
         menu(s.title,a,i->{
             String item=a.get(i);

@@ -48,6 +48,8 @@ struct Status: Decodable, Equatable {
   let position: Double
   let currentIndex: Int
   let gain: Double
+  /// How loud the singer is at home. Homes that can't change it don't say.
+  var voice: Double?
 }
 
 struct HomeError: LocalizedError {
@@ -214,7 +216,7 @@ final class HomeAPI: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     return answer["set"] == true
   }
 
-  func playlists(listener: String, changes: PlaylistChanges) async throws -> [Playlist] {
+  func playlists(listener: String, changes: PlaylistChanges) async throws -> PlaylistAnswer {
     var req = try request("playlists", timeout: 10)
     req.setValue(listener, forHTTPHeaderField: "X-Listener")
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -287,8 +289,8 @@ final class HomeAPI: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     if !track.saved { try FileManager.default.moveItem(at: file, to: track.url) }
   }
 
-  func control(_ action: String, _ parameters: [String: Any] = [:]) async throws -> Status {
-    var req = try request("jukebox", timeout: action == "follow" ? 12 : 7)
+  func control(_ action: String, _ parameters: [String: Any] = [:], patience: Double = 7) async throws -> Status {
+    var req = try request("jukebox", timeout: action == "follow" ? 12 : patience)
     var data = parameters
     data["action"] = action
     req.httpBody = try JSONSerialization.data(withJSONObject: data)

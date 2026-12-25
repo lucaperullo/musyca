@@ -4,6 +4,9 @@ import UniformTypeIdentifiers
 @main
 struct MusycaApp: App {
   @StateObject private var library = Library()
+  #if !targetEnvironment(macCatalyst)
+  @UIApplicationDelegateAdaptor(Turning.self) private var turning
+  #endif
   #if targetEnvironment(macCatalyst)
   @State private var shortcut: MacAction?
   /// A text field is being written in
@@ -141,6 +144,8 @@ struct MusicView: View {
               PlaylistDetail(id: id, library: library, store: library.playlists, expanded: $expanded).id(id)
             case .mix(let id):
               MixDetail(id: id, library: library, mixes: library.mixes, expanded: $expanded).id(id)
+            case .shared(let id):
+              SharedDetail(id: id, library: library, store: library.playlists, expanded: $expanded).id(id)
             }
           }
       }
@@ -237,7 +242,12 @@ struct MusicView: View {
         SettingsPane(library: library, room: library.speakers, hearts: library.favourites) { settings = false }
       }
       #endif
+      .overlay { StageLayer(library: library) }
       .overlay(alignment: .top) { NoticeLayer(player: player) }
+      .onChange(of: library.remoteTrack != nil ? library.status?.voice : nil, initial: true) { _, there in
+        library.tellSinger()
+        if let there { Singer.shared.heardAtHome(there) }
+      }
       .onChange(of: expanded, initial: true) { _, open in player.covered = open }
       .onChange(of: library.choosingTV) { _, wanted in if wanted { settings = true } }
       .onChange(of: library.choosingHome) { _, wanted in if wanted { settings = true } }

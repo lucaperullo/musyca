@@ -2,10 +2,11 @@ import { useSyncExternalStore } from "react";
 import { taste } from "./discover";
 import { dislikes } from "./dislikes";
 import { lines as lay, parse } from "./lyrics";
+import { goesHome, standIn, standInQuery } from "./output";
 import { fondness, makeMixes, type Known, type Mix, type Play } from "./mixes";
 import {
   artwork, files, online, reason, shuffled, system,
-  type CoreEvent, type Home, type NearHome, type Playlist, type Room, type Track, type TV, type TVEvent, type Updates, type Video, type Word,
+  type CoreEvent, type Home, type NearHome, type Playlist, type Room, type Track, type TV, type TVEvent, type Updates, type Video, type Word, type House, type Housemate,
 } from "./model";
 
 /** Everything Musyca is doing, in one place. Screens read it through `useApp` and call its methods.
@@ -23,8 +24,8 @@ export type Sheet =
   | { kind: "code"; home: NearHome; fault?: string; back?: Sheet }
   /** `back` is the sheet the question came from. */
   | { kind: "ask"; title: string; action: string; run: () => void; back?: Sheet };
-/** Where the library is: its front, all playlists, one of them, or one that was made for you. */
-export type Place = { kind: "songs" } | { kind: "playlists" } | { kind: "playlist" | "mix"; id: string };
+/** Where the library is: its front, all playlists, one of them, one that was made for you, or one of someone else at home. */
+export type Place = { kind: "songs" } | { kind: "playlists" } | { kind: "playlist" | "mix" | "shared"; id: string };
 
 type HeartEdit = { id: string; song: Track; liked: boolean };
 type Hearts = { songs: Track[]; version: number; aliases: Record<string, string> | null; pending: HeartEdit[] };
@@ -32,6 +33,8 @@ type Shelf = { listener: string; lists: Playlist[]; dirty: string[]; deleted: st
 type Lyrics = { lrc?: string; duration?: number; words?: Word[]; plain?: string };
 
 const defaults = {
+  /** The others at home see this computer's playlists. */
+  sharePlaylists: true,
   launchSound: true, showQueue: true, continuous: true, newArtists: false, sharedNotices: true, offlineNotices: true,
   volume: 1, openedBefore: false,
   /** Search also finds shows and episodes. */
@@ -78,6 +81,8 @@ class Musyca {
   recent: Track[] = [];
   hidden = new Set<string>();
   private hearts: Hearts = { songs: [], version: -1, aliases: null, pending: [] };
+  /** What the others at home listen to */
+  house: House = { version: "" };
   private shelf: Shelf = { listener: "", lists: [], dirty: [], deleted: [] };
 
   tab: Tab = "library";
@@ -97,6 +102,14 @@ class Musyca {
   room: Room | null = null;
   roomBusy = false;
   route: Route = "automatic";
+  /** This computer was chosen as the output by somebody, and when music was last heard on it */
+  private byHand = false;
+  private heard = 0;
+  /** The newest pick. An older one that still waits gives up. */
+  private turn = 0;
+  private sending: Promise<unknown> = Promise.resolve();
+  /** The songs this computer last sent to the home. Anything else that plays there is someone else's. */
+  private sent = new Set<string>();
   private roomItems: Track[] = [];
   /** Homes in this network that this computer hasn't joined. */
   homes: NearHome[] = [];
@@ -121,6 +134,16 @@ class Musyca {
   repeat: Repeat = "off";
   sleep: Sleep = "off";
   practice: [number, number] | null = null;
+  /** A song in a file plays through the engine too, which can take its singer out. What the engine can't
+   * read plays in the page, with the singer as loud as ever. */
+  private byCore = false;
+  private plain = new Set<string>();
+  /** The singer's volume: whether it is turned down, and to what */
+  singer = { on: false, level: 0 };
+  /** Looking for the voice in the song */
+  seeking = false;
+  /** Karaoke across the whole window */
+  karaoke = false;
   private audio = new Audio();
   private quiet = new Audio();
   private token = 0;
@@ -179,7 +202,12 @@ class Musyca {
   private listeners = new Set<() => void>();
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   snapshot = () => this.version;
-  emit() { this.version++; this.listeners.forEach((listener) => listener()); }
+  emit() {
+    if (this.karaoke && !this.current) { this.karaoke = false; this.singer = this.before; }
+    this.followSinger();
+    this.version++;
+    this.listeners.forEach((listener) => listener());
+  }
   private set(change: Partial<Musyca>) { Object.assign(this, change); this.emit(); }
 
   async start() {
@@ -193,6 +221,7 @@ class Musyca {
     this.hearts = { ...this.hearts, ...(memory.hearts as Hearts) };
     this.shelf = { ...this.shelf, ...(memory.shelf as Shelf) };
     this.shelf.listener ||= (crypto.randomUUID() + crypto.randomUUID()).replaceAll("-", "");
+    this.house = (memory.household as House) ?? this.house;
     this.hidden = new Set(memory.hidden as string[]);
     this.lyrics = (memory.lyrics as Record<string, Lyrics>) ?? {};
     this.shifts = (memory.shifts as Record<string, number>) ?? {};
@@ -206,6 +235,7 @@ class Musyca {
     this.mixes = made?.list ?? [];
     setTimeout(() => void this.mixAgain(), 20_000);
     setInterval(() => { if (!document.hidden) void this.mixAgain(); }, 1_800_000);
+    setInterval(() => { if (this.here && this.wanted && !this.loading && !this.tv) this.heard = Date.now(); }, 10_000);
     this.listen();
     const slim = matchMedia("(max-width: 879px)"), fit = () => this.set({ narrow: slim.matches, peek: false });
     slim.addEventListener("change", fit);
@@ -240,6 +270,7 @@ class Musyca {
     this.settings = { ...this.settings, [key]: value };
     void system.remember("settings", this.settings);
     this.emit();
+    if (key === "sharePlaylists") void this.syncPlaylists();
   }
 
   show(notice: Omit<Notice, "id">) {
@@ -257,6 +288,7 @@ class Musyca {
     if (tab === "library") void this.mixAgain();
     // Everything that lies over the pages steps aside. A tab that is already open goes to its top.
     const { place: old } = this, here = tab === this.tab && place.kind === old.kind && (place as { id?: string }).id === (old as { id?: string }).id && !this.expanded && !this.sheet && !this.peek;
+    this.setKaraoke(false);
     this.set({ tab, place, expanded: false, sheet: null, peek: false });
     if (here) document.querySelector(".page > .scroll")?.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -410,7 +442,8 @@ class Musyca {
     if (this.stream) return this.spot.position + (this.wanted && !this.loading ? Math.min(now() - this.spot.at, this.tv ? Infinity : 1.5) : 0);
     return this.audio.currentTime;
   }
-  private get stream() { return !!this.here?.video; }
+  /** The engine plays it, or a TV. */
+  private get stream() { return !!this.here?.video || this.byCore; }
   get volume() { return this.shared ? this.room!.gain : this.tv ? this.tvVolume : this.settings.volume; }
   /** The line under the title: who it is by, or what it waits for. */
   get byline() { return this.shared || !this.current ? this.current?.artist : this.advert ? "Advert on the TV" : this.waiting ? "Waiting for YouTube…" : this.current.artist; }
@@ -420,32 +453,81 @@ class Musyca {
   /** What only the home has is fetched when its turn comes. */
   playable = (track: Track) => !!track.video || !!track.saved || (!!track.remote && this.online);
 
-  /** `source` finds what comes after the list. */
-  async play(song: Track, list: Track[], open = true, source: (() => Promise<Track[]>) | null = null) {
-    const items = this.resolved(list);
+  /** Music that somebody picks. Every list and every single song starts here.
+   * `source` finds what comes after the list. `alone`: the list only surrounds the song, as search results do. */
+  async play(song: Track, list: Track[], open = true, source: (() => Promise<Track[]>) | null = null, alone = false) {
+    const items = this.resolved(list), turn = ++this.turn, here = this.route === "here";
     if (this.tv && !song.video) return this.problem("Your own files play only here");
     this.source = source;
     try {
-      if (this.useHome && (song.video ? !this.home!.localOnly : !!song.remote)) {
-        const from = items.slice(Math.max(0, items.findIndex((it) => it.key === song.key)))
-          .filter((it) => (it.video ? !this.home!.localOnly : it.remote)).slice(0, 100);
-        this.stop();
-        this.receive(await system.control("set", { tracks: from.map((it) => (it.video ? wire(it) : { remote: it.remote })) }));
-        if (open) this.expand(true);
-        return;
+      if (!this.tv && goesHome({ here, online: this.online, homePlays: !!this.room?.playing, playsHere: !!this.here && this.wanted, byHand: this.byHand, silent: (Date.now() - this.heard) / 1000 })) {
+        const there = await this.forHome(song, items);
+        if (turn !== this.turn) return;
+        const went = there.length > 0 && await this.send(there, alone && !!this.room?.playing, turn);
+        if (turn !== this.turn) return;
+        if (went) { if (open) this.expand(true); return; }
       }
       if (!this.playable(song)) await this.save(song);
       const queue = this.resolved(items).filter((it) => (this.tv ? !!it.video : this.playable(it)));
       const index = queue.findIndex((it) => it.key === song.key);
       if (index < 0) return;
       // Only this device has the song, and the home has a queue of its own.
-      if (this.shared) this.route = "here";
+      if (this.shared) this.stay();
       this.localQueue = queue;
       this.index = index;
       this.chosen = queue[index].key;
       this.load();
       if (open) this.expand(true);
     } catch (error) { this.problem("This song couldn’t play", error); }
+  }
+
+  // ---- Picked music on its way to the home
+
+  private fits = (it: Track) => (it.video ? !this.home!.localOnly : !!it.remote);
+  /** What the home gets of a list: from the picked song on, without what only this computer has. If that is the
+   * picked song itself, its online version goes there. Nothing when there is none. */
+  private async forHome(song: Track, items: Track[]): Promise<Track[]> {
+    let [first] = this.resolved([song]);
+    if (!this.fits(first)) {
+      const other = this.home!.localOnly ? undefined : standIn(first, await system.search(standInQuery(first)).catch(() => []));
+      if (!other) return [];
+      first = online(other);
+    }
+    return [first, ...items.slice(items.findIndex((it) => it.key === song.key) + 1).filter(this.fits)].slice(0, 100);
+  }
+  /** This computer is the output from now on. */
+  private stay(byHand = false) { this.route = "here"; this.byHand = byHand; }
+
+  /** False when it doesn't play there. Then this computer is the output. */
+  private async send(list: Track[], between: boolean, turn: number, route: Route = "automatic"): Promise<boolean> {
+    const { room, home, roomItems } = this, name = home!.name, picked = between ? list.slice(0, 1) : list, here = this.route === "here";
+    const at = room ? room.position + (room.playing && !room.loading ? now() - room.at : 0) : 0;
+    const asking = window.setTimeout(() => { if (turn === this.turn) this.show({ title: `Asking ${name}…`, detail: picked[0].title, icon: "speakers" }); }, 1_200);
+    const answer = await (this.sending = this.sending.catch(() => {}).then(() => (turn === this.turn
+      ? system.homePut(picked.map((it) => (it.video ? wire(it) : { remote: it.remote })), between, room?.revision ?? "") : null))) as Awaited<ReturnType<typeof system.homePut>> | null;
+    clearTimeout(asking);
+    if (turn !== this.turn || !answer) return false;
+    if ("fault" in answer) {
+      this.stay();
+      this.show({ title: answer.fault === "silent" ? `${name} doesn’t answer` : `${name} can’t play it`, detail: "It plays here for now", icon: "alert", action: "Try there", stay: 9000, run: () => this.select("home") });
+      return false;
+    }
+    const theirs = !between && room?.playing && roomItems[room.currentIndex] && !this.sent.has(roomItems[room.currentIndex].key);
+    this.stop();
+    if (this.route === "here" || route !== "automatic") this.route = route;
+    this.sent = new Set([...(between ? this.sent : []), ...picked.map((it) => it.key)]);
+    this.receive(answer.room);
+    if (theirs) this.show({ title: `Playing on ${name}`, detail: `Instead of ${roomItems[room.currentIndex].title}`, icon: "speakers", action: "Undo", stay: 9000, run: () => void this.giveBack(roomItems, room.currentIndex, at) });
+    else if (here) this.show({ title: `Playing on ${name}`, detail: picked[0].title, cover: picked[0], action: "Play here", stay: 7000, run: () => this.select("here") });
+    return true;
+  }
+  /** The home gets back what it played, and the music from here goes on here. */
+  private async giveBack(list: Track[], index: number, at: number) {
+    await this.playHere();
+    const from = Math.max(0, Math.min(index, list.length - 100));
+    await this.control("set", { tracks: list.slice(from, from + 100).map((it) => (it.video ? wire(it) : { remote: it.remote })) });
+    await this.control("skip", { index: index - from, expected: 0, offset: Math.floor(at) });
+    this.show({ title: `${this.home!.name} plays its music again`, detail: "Yours goes on here", icon: "speakers" });
   }
 
   /** Puts songs in the player without a sound, ready for a press of play. */
@@ -455,8 +537,7 @@ class Musyca {
     this.here = list[0] ?? null;
     if (!this.here) return;
     this.length = this.here.seconds;
-    this.audio.preload = "none";
-    this.audio.src = files.song(this.here);
+    this.left = 0;
     this.announce();
     this.emit();
   }
@@ -480,6 +561,7 @@ class Musyca {
     if (this.sleep === "song" && this.here?.key !== song.key) this.sleep = "off";
     if (this.stream && !song.video) system.core({ do: "stop", token: this.token });
     this.here = song;
+    this.byCore = false;
     if (this.retried !== song.key) this.retried = "";
     this.failure = null;
     this.length = song.seconds;
@@ -494,7 +576,7 @@ class Musyca {
       this.loading = true;
       this.token++;
       const token = this.token;
-      system.core({ do: "volume", level: this.settings.volume });
+      this.tellCore();
       system.core({ do: "load", token, id: song.video.id });
       this.deadline = window.setTimeout(() => {
         if (this.token === token && this.loading) this.fail("This song took too long to load.");
@@ -503,7 +585,14 @@ class Musyca {
     } else {
       this.quiet.pause();
       this.audio.pause();
-      if (song.saved) {
+      if (song.saved && system.singer && !this.plain.has(song.key)) {
+        this.byCore = this.loading = true;
+        this.token++;
+        this.tellCore();
+        system.core({ do: "file", token: this.token, key: song.key, ext: song.ext, ms: Math.round(this.resumeAt * 1000) });
+        this.resumeAt = 0;
+        void this.quiet.play().catch(() => {});
+      } else if (song.saved) {
         this.loading = false;
         this.audio.src = files.song(song);
         this.audio.currentTime = this.resumeAt;
@@ -612,6 +701,11 @@ class Musyca {
   }
 
   private hear(event: CoreEvent) {
+    if (event.singer !== undefined) {
+      const seeking = event.singer === 1;
+      if (seeking !== this.seeking) this.set({ seeking });
+      return;
+    }
     if (event.gone) {
       if (this.stream && (this.wanted || this.loading)) this.fail("Playback stopped. Press play to try again.");
       return;
@@ -644,6 +738,8 @@ class Musyca {
       this.ended();
       return;
     } else if (event.state === "error") {
+      // A file the engine can't read plays in the page instead.
+      if (this.byCore) { this.plain.add(this.here!.key); const from = this.elapsed; this.byCore = false; return this.load(from); }
       this.refuse(event.code, event.message);
       return;
     } else return;
@@ -723,6 +819,7 @@ class Musyca {
     this.quiet.pause();
     this.setSleep("off");
     this.loop(null);
+    this.byCore = false;
     this.here = null;
     this.localQueue = [];
     this.wanted = this.loading = false;
@@ -769,6 +866,63 @@ class Musyca {
     cancelAnimationFrame(this.volumes);
     this.volumes = requestAnimationFrame(() => system.core({ do: "volume", level }));
     if (done) this.change("volume", level); else this.emit();
+  }
+
+  // ---- The singer
+
+  /** Whether this song's singer can be turned down where it sounds */
+  get singable() {
+    if (!this.current || this.current.video?.podcast || this.tv) return false;
+    return this.shared ? this.room!.voice !== undefined : !!system.singer && !this.plain.has(this.current.key);
+  }
+  private get heardSinger() { return this.singer.on ? this.singer.level : 1; }
+  private readers = 0;
+  /** What the engine needs to know before a song starts */
+  private tellCore() {
+    system.core({ do: "volume", level: this.settings.volume });
+    this.tellSinger();
+  }
+  private tellSinger() {
+    if (system.singer) system.core({ do: "singer", level: this.shared ? 1 : this.heardSinger, ready: !this.shared && this.readers > 0 });
+  }
+  setSinger(on: boolean, level = this.singer.level) {
+    this.set({ singer: { on, level: Math.min(1, Math.max(0, level)) } });
+    if (this.shared) void this.sendVoice(); else this.tellSinger();
+  }
+  /** While the slider is drawn many values come by. One is on its way, and of the others only the last follows. */
+  private voiceWanted: number | null = null;
+  private async sendVoice() {
+    const first = this.voiceWanted === null;
+    this.voiceWanted = this.heardSinger;
+    if (!first) return;
+    try {
+      for (let value: number | null = null; value !== this.voiceWanted;) {
+        value = this.voiceWanted;
+        this.receive(await system.control("setVoice", { voice: value }));
+      }
+    } catch (error) { this.problem("The home server did not do that", error); }
+    this.voiceWanted = null;
+  }
+  private wasShared = false;
+  /** Where the music sounds may have changed: the listener's choice goes along with it. What others at home chose shows here. */
+  private followSinger() {
+    const voice = this.shared ? this.room!.voice : undefined;
+    if (this.shared !== this.wasShared) {
+      this.wasShared = this.shared;
+      this.tellSinger();
+      if (voice !== undefined && this.singer.on && voice >= 0.995) return void this.sendVoice();
+    }
+    if (voice === undefined || this.voiceWanted !== null || Math.abs(voice - this.heardSinger) < 0.005) return;
+    this.singer = { on: voice < 0.995, level: voice < 0.995 ? voice : this.singer.level };
+  }
+  /** Lyrics are on the screen: looking for the voice now makes it go at once when it is turned down. */
+  reading(more: 1 | -1) { this.readers += more; this.tellSinger(); }
+  private before = { on: false, level: 0 };
+  /** Across the whole window, with the singer as quiet as can be. Closing it gives everything back. */
+  setKaraoke(on: boolean) {
+    if (on === this.karaoke || (on && !this.current)) return;
+    this.set({ karaoke: on });
+    if (on) { this.before = this.singer; if (this.singable) this.setSinger(true, 0); } else this.setSinger(this.before.on, this.before.level);
   }
 
   cycleRepeat() { this.set({ repeat: { off: "queue", queue: "song", song: "off" }[this.repeat] as Repeat }); }
@@ -828,7 +982,7 @@ class Musyca {
       return;
     }
     const at = this.stream ? this.elapsed : 0, song = this.shared ? null : this.here, playing = this.playing;
-    if (song?.video && !this.tv) system.core({ do: "stop", token: this.token++ });
+    if (this.stream && !this.shared && !this.tv) system.core({ do: "stop", token: this.token++ });
     this.audio.pause();
     this.set({ tv, reaching: null, advert: false });
     this.show({ title: "Connected", detail: `${tv.name} plays the videos now`, icon: "tv" });
@@ -1119,6 +1273,7 @@ class Musyca {
     this.loop(null);
     if (this.stream && !this.tv) system.core({ do: "stop", token: this.token });
     this.token++;
+    this.byCore = false;
     this.audio.pause();
     this.here = song;
     this.failure = null;
@@ -1162,9 +1317,12 @@ class Musyca {
     this.syncing = true;
     try {
       const before = this.shelf;
-      const lists = await system.homePlaylists(before.listener, {
+      const answer = await system.homePlaylists(before.listener, {
         changes: before.lists.filter((it) => before.dirty.includes(it.id)).map((it) => ({ ...it, tracks: it.tracks.map(wire) })), deleted: before.deleted,
+        house: this.house.version, ...(this.settings.sharePlaylists && { about: { mixes: await this.mixesToShare() } }),
       });
+      const lists = Array.isArray(answer) ? answer : answer.own;
+      this.keepHouse(Array.isArray(answer) ? { version: "" } : answer.house);
       if (this.shelf === before) {
         this.shelf = { ...before, lists, dirty: [], deleted: [] };
         void system.remember("shelf", this.shelf);
@@ -1172,6 +1330,30 @@ class Musyca {
       } else setTimeout(() => void this.syncPlaylists(), 300);
     } catch { /* they wait for the next connection */ }
     this.syncing = false;
+  }
+
+  /** The others at home. Their lists can be played and kept, not changed. */
+  get housemates(): Housemate[] { return this.house.members ?? []; }
+  theirs(id: string): { list: Playlist; by: string } | undefined {
+    for (const it of this.housemates) { const list = [...it.lists, ...it.mixes].find((one) => one.id === id); if (list) return { list, by: it.name }; }
+  }
+  private keepHouse(house: House) {
+    if (house.version === this.house.version && (!house.members || !house.version)) return;
+    this.house = house;
+    void system.remember("household", house);
+    this.emit();
+  }
+  /** The mixes as the others at home get them, each always under the same id. */
+  private async mixesToShare(): Promise<Playlist[]> {
+    return Promise.all(this.made.filter((it) => it.tracks.length).slice(0, 12).map(async (mix) => {
+      const mark = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(this.shelf.listener + mix.id)))].slice(0, 16).map((it) => it.toString(16).padStart(2, "0")).join("");
+      return { id: mark.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5").toUpperCase(), name: mix.name.slice(0, 80), detail: mix.why.slice(0, 280), tracks: mix.tracks.map(wire), picks: [] };
+    }));
+  }
+  keepList(list: Playlist) {
+    const id = crypto.randomUUID().toUpperCase();
+    if (this.savePlaylist({ ...list, id, picks: [] }))
+      this.show({ title: "Kept as a playlist", detail: list.name, icon: "check", action: "Open", run: () => this.go("library", { kind: "playlist", id }) });
   }
 
   // ---- Home server
@@ -1211,7 +1393,7 @@ class Musyca {
       this.localQueue = this.resolved(list);
       this.index = 0;
       this.source = null;
-      this.route = "here";
+      this.stay();
       this.load(at);
     } });
   }
@@ -1238,13 +1420,13 @@ class Musyca {
     const remotes = new Map(this.tracks.filter((it) => it.remote).map((it) => [it.remote!, it]));
     this.roomItems = this.room.tracks ? this.resolved(this.room.tracks) : (this.room.queue ?? []).map((id) => remotes.get(id)
       ?? { key: "nd-" + id, remote: id, title: "Library updating…", artist: this.home?.name ?? "", ext: "mp3", seconds: 0 });
-    if (old && this.settings.sharedNotices && !this.roomBusy && value.tracks && old.tracks && value.tracks.length > old.tracks.length)
+    if (old && this.settings.sharedNotices && !this.roomBusy && value.tracks && old.tracks && value.tracks.length > old.tracks.length && old.tracks.every((it, i) => it.key === value.tracks![i].key))
       this.show({ title: "Added to shared queue", detail: value.tracks.at(-1)!.title, cover: value.tracks.at(-1) });
     // Music that plays here isn't taken away by a home that comes into reach or begins to play.
     if (this.shared && this.here) {
       if (!this.wanted) this.stop();
       else {
-        this.route = "here";
+        this.stay();
         this.show({ title: `${this.home!.name} is here`, detail: "Your music stays here", icon: "speakers", action: "Play there", stay: 7000, run: () => this.select("home") });
       }
     }
@@ -1263,16 +1445,17 @@ class Musyca {
     this.set({ roomBusy: false });
   }
   async addToRoom(songs: Track[], next = false) {
-    const items = this.resolved(songs).filter((it) => it.video || it.remote);
-    if (!items.length) return this.problem("This song is not on your home server.");
+    const items = this.resolved(songs).filter(this.fits).slice(0, 100);
+    if (!items.length) return this.problem(songs.length === 1 ? "Only this computer has this song." : "Only this computer has these songs.");
+    if (!this.room?.playing || this.sent.has(this.roomItems[this.room.currentIndex]?.key)) for (const it of items) this.sent.add(it.key);
     await this.control(next ? "insert" : "add", { tracks: items.map((it) => (it.video ? wire(it) : { remote: it.remote })) });
     this.show({ title: next ? "Playing next at home" : "Added at home", detail: items[0].title, cover: items[0] });
   }
   select(route: Route) {
     if (route === "here" && this.shared) return void this.playHere();
-    if (route !== "here" && this.online && this.here && this.wanted && !this.tv && !this.room?.playing) return void this.playThere(route);
+    if (route !== "here" && this.online && this.here && this.wanted && !this.tv) return void this.playThere(route);
     this.leaveTV();
-    this.route = route;
+    if (route === "here") this.stay(true); else this.route = route;
     if (this.shared && this.here) this.stop();
     this.announce();
     this.emit();
@@ -1330,7 +1513,7 @@ class Musyca {
     this.home = (await system.start()).home;
     this.sighted.clear();
     this.homes = [];
-    this.route = busy ? "here" : "automatic";
+    if (busy) this.stay(); else this.route = "automatic";
     this.online = false;
     void this.follow();
     const { name } = this.home!;
@@ -1338,24 +1521,24 @@ class Musyca {
       : { title: `Joined ${name}`, detail: "Its music plays on its speakers", icon: "speakers", action: "Play here", stay: 7000, run: () => this.select("here") });
   }
 
-  /** A silent home takes the song over, at the same second. If it can't play it, the home is only followed. */
+  /** The home takes the music over, at the same second. What played there before can be brought back. */
   private async playThere(route: Route) {
-    const song = this.here!, at = this.elapsed, fits = (it: Track) => (it.video ? !this.home!.localOnly : !!it.remote);
-    if (fits(song)) {
-      try {
-        const room = await system.control("set", { tracks: this.localQueue.slice(this.index).filter(fits).slice(0, 100).map((it) => (it.video ? wire(it) : { remote: it.remote })) });
-        if (this.here !== song) return;
-        this.stop();
-        this.route = route;
-        this.receive({ ...room, position: at });
-        if (at > 1) await this.control("skip", { index: 0, expected: 0, offset: Math.floor(at) });
-        return;
-      } catch (error) { return this.problem("Couldn’t play there", error); }
+    const song = this.here!, turn = ++this.turn, { home } = this;
+    const list = await this.forHome(song, this.localQueue.slice(this.index));
+    if (turn !== this.turn || this.here !== song) return;
+    if (!list.length) {
+      this.route = route;
+      if (this.shared) this.stop();
+      else if (this.wanted) this.show({ title: "This song only plays here", detail: `${home!.name} plays what you choose next`, icon: "speakers" });
+      return this.emit();
     }
-    this.route = route;
-    if (this.shared) this.stop();
-    else if (this.wanted) this.show({ title: "This song only plays here", detail: `${this.home!.name} plays what you choose next`, icon: "speakers" });
-    this.emit();
+    // It went on here until the home answered.
+    const at = () => this.elapsed;
+    let second = at();
+    const watch = window.setInterval(() => { if (this.here === song) second = at(); }, 200);
+    const went = await this.send(list, false, turn, route);
+    clearInterval(watch);
+    if (went && second > 1) await this.control("skip", { index: 0, expected: 0, offset: Math.round(second) });
   }
 
   /** Takes the sound off the home: the song goes on here, at the same second. Nothing changes there. */
@@ -1372,7 +1555,7 @@ class Musyca {
     this.localQueue = this.resolved(this.roomItems.slice(this.room!.currentIndex)).filter(this.playable);
     this.index = 0;
     this.source = null;
-    this.route = "here";
+    this.stay(true);
     if (on) this.load(at);
     else {
       [this.here] = this.localQueue;
@@ -1391,6 +1574,7 @@ class Musyca {
     this.tracks = this.tracks.filter((it) => it.saved).map((it) => ({ ...it, remote: null }));
     this.hearts = { ...this.hearts, version: -1, aliases: null };
     this.set({ home: null, online: false, room: null });
+    this.keepHouse({ version: "" });
     this.roomItems = [];
     this.keepTracks();
     this.keepHearts();

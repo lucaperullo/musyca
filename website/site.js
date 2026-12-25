@@ -217,7 +217,29 @@
     if (near || performance.now() - moved > 1200) run(); else setTimeout(() => settled(run), 250);
   }
   let live = null, step = -1, asked = 0, busy = false;
-  addEventListener("load", () => setTimeout(() => settled(() => {
+
+  // On a phone it is the phone app: a picture of each thing, taken in the app itself
+  const narrow = matchMedia("(max-width: 60rem) and (min-height: 30.01rem), (max-aspect-ratio: 1/1)"), hand = $(".hand"), phone = /Android/.test(navigator.userAgent) ? "android" : "iphone";
+  frame.classList.add(phone);
+  if (phone === "android") $("source", frame).srcset = "shots/android-rest.webp";
+  let views = null;
+  const pictures = {
+    step(name) { hand.querySelectorAll("img").forEach((it) => it.classList.toggle("now", it.dataset.view === name)); },
+    rest() {},
+  };
+  function shoot() {
+    $("picture img", frame).alt = "The library of Musyca on a phone";
+    views ??= names.map((name) => {
+      const view = new Image(); view.src = `shots/${phone}-${name}.webp`; view.alt = ""; view.decoding = "async"; view.dataset.view = name;
+      hand.append(view); return view;
+    });
+    pictures.step(names[Math.max(step, 0)]);
+  }
+  const onStage = () => narrow.matches ? views && pictures : live;
+
+  const begin = () => settled(() => {
+    if (narrow.matches) { shoot(); settled(() => load(parts)); return; }
+    if (!app.dataset.src) return;
     load(app);
     const look = setInterval(() => {
       const inside = app.contentWindow;
@@ -228,13 +250,16 @@
       live.onChange(() => speaker.setAttribute("aria-pressed", live.heard && live.playing));
       settled(() => load(parts));
     }, 200);
-  }), still ? 0 : 1500));
+  });
+  addEventListener("load", () => setTimeout(begin, still ? 0 : 1500));
+  narrow.addEventListener("change", begin);
   /** Shows a step once the page has stayed with it for a moment */
   function perform(next, ms) {
     if (next !== asked) { asked = next; perform.since = ms; }
-    if (!live || next === step || ms - perform.since < 240) return;
+    const app = onStage();
+    if (!app || next === step || ms - perform.since < 240) return;
     step = next;
-    if (next < 0) live.rest(); else if (!frame.classList.contains("using")) void live.step(names[next]);
+    if (next < 0) app.rest(); else if (!frame.classList.contains("using")) void app.step(names[next]);
   }
   const use = $(".use");
   use.addEventListener("click", () => { frame.classList.add("using"); app.focus({ preventScroll: true }); });
@@ -245,7 +270,7 @@
     speaker.setAttribute("aria-pressed", on); $("span", speaker).textContent = on ? "Turn off the sound" : "Turn on the sound";
   });
   $$("[data-key]").forEach((key) => key.addEventListener("click", () => live?.key(Number(key.dataset.key))));
-  steps.forEach((it, i) => $("button", it).addEventListener("click", () => { if (still) void live?.step(names[i + 1]); else travel(stop(i)); }));
+  steps.forEach((it, i) => $("button", it).addEventListener("click", () => { if (still) void onStage()?.step(names[i + 1]); else travel(stop(i)); }));
 
   // ---- One clock for all of it
 

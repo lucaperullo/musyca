@@ -66,6 +66,8 @@ class Mix {
         detail=o.optString("detail");songs=Song.read(o.getJSONArray("tracks"));JSONArray a=o.optJSONArray("picks");
         if(a!=null)for(int i=0;i<a.length();i++)picks.add(a.getString(i));
     }
+    /** This person's own, to be changed. The others can be played and kept. */
+    boolean own(){return true;}
     JSONObject json(){return Store.obj("name",name,"detail",detail,"id",id,"tracks",Song.array(songs),"picks",new JSONArray(picks));}
     static List<Mix> read(JSONArray a)throws Exception{List<Mix> r=new ArrayList<>();for(int i=0;i<a.length();i++)r.add(new Mix(a.getJSONObject(i)));return r;}
 }
@@ -82,6 +84,59 @@ class Store {
     static final class Made extends Mix{
         long made;
         Made(String id,String name,String why,long made,List<Song> list){super(name);this.id=id;detail=why;this.made=made;songs.addAll(list);}
+        boolean own(){return false;}
+    }
+    /** A playlist or mix of someone else at home */
+    static final class Theirs extends Mix{
+        final String by;
+        Theirs(JSONObject o,String by)throws Exception{super(o);this.by=by;}
+        boolean own(){return false;}
+    }
+    /** Someone else at home, with everything they show */
+    static final class Mate{
+        final String name;final List<Theirs> lists=new ArrayList<>();
+        Mate(String name){this.name=name;}
+    }
+    final List<Mate> house=new ArrayList<>();
+    /** Which state of the others' playlists this is; the home sends them only when it is another one */
+    String houseVersion="";
+    private final SharedPreferences others;
+    private void readHouse(JSONObject o)throws Exception{
+        List<Mate> all=new ArrayList<>();JSONArray members=o.optJSONArray("members");
+        if(members!=null)for(int i=0;i<members.length();i++){
+            JSONObject m=members.getJSONObject(i);Mate mate=new Mate(m.getString("name"));
+            for(String kind:new String[]{"lists","mixes"}){
+                JSONArray a=m.optJSONArray(kind);
+                if(a!=null)for(int k=0;k<a.length();k++)mate.lists.add(new Theirs(a.getJSONObject(k),mate.name));
+            }
+            all.add(mate);
+        }
+        house.clear();house.addAll(all);houseVersion=o.optString("version");
+    }
+    /** What the home said about the others: null from an older home, only the version when nothing is new. Says whether anything changed. */
+    boolean keepHouse(JSONObject o){
+        if(o!=null&&!o.has("members")&&o.optString("version").equals(houseVersion))return false;
+        if(o==null&&house.isEmpty())return false;
+        try{readHouse(o==null?new JSONObject():o);others.edit().putString("house",o==null?"{}":o.toString()).apply();}
+        catch(Exception damaged){android.util.Log.w("Home","The others’ playlists couldn’t be read");return false;}
+        return true;
+    }
+    Theirs theirs(String id){for(Mate m:house)for(Theirs t:m.lists)if(t.id.equals(id))return t;return null;}
+    /** What the others see of this device: its name and the playlists made on it. Null: nothing. */
+    JSONObject about(){
+        if(!prefs.getBoolean("sharePlaylists",true))return null;
+        JSONArray a=new JSONArray();
+        if(!hearts.isEmpty()||!plays.isEmpty())for(Made m:made)if(!m.songs.isEmpty()&&a.length()<12){
+            // The home wants an id of its own kind, always the same for the same mix.
+            JSONObject o=m.json();put(o,"id",UUID.nameUUIDFromBytes((device()+m.id).getBytes(StandardCharsets.UTF_8)).toString().toUpperCase(Locale.ROOT));
+            put(o,"name",m.name.substring(0,Math.min(80,m.name.length())));put(o,"detail",m.detail.substring(0,Math.min(280,m.detail.length())));a.put(o);
+        }
+        return obj("name",deviceName(),"mixes",a);
+    }
+    String deviceName(){
+        String name=android.provider.Settings.Global.getString(ctx.getContentResolver(),"device_name");
+        if(name==null||name.trim().isEmpty())name=android.os.Build.MODEL;
+        return name.substring(0,Math.min(48,name.length()));
     }
     final List<Played> plays=new ArrayList<>();
     final List<Made> made=new ArrayList<>();
@@ -104,7 +159,7 @@ class Store {
     static JSONObject obj(Object... a){JSONObject o=new JSONObject();for(int i=0;i<a.length;i+=2)put(o,(String)a[i],a[i+1]);return o;}
     static void put(JSONObject o,String k,Object v){try{o.put(k,v);}catch(Exception e){throw new IllegalArgumentException(e);}}
     Store(Context c){
-        ctx=c;prefs=c.getSharedPreferences(PREFS,0);history=c.getSharedPreferences("plays",0);unwanted=c.getSharedPreferences("dislikes",0);
+        ctx=c;prefs=c.getSharedPreferences(PREFS,0);history=c.getSharedPreferences("plays",0);unwanted=c.getSharedPreferences("dislikes",0);others=c.getSharedPreferences("house",0);
         host=prefs.getString("host",HomeRoute.NAME);
         listener=prefs.getString("listener",(UUID.randomUUID().toString()+UUID.randomUUID()).replace("-",""));
         prefs.edit().putString("listener",listener).apply();
@@ -116,6 +171,7 @@ class Store {
             for(String k:new String[]{"dirty","deleted","hidden"})(k.equals("dirty")?dirty:k.equals("deleted")?deleted:hidden).addAll(prefs.getStringSet(k,Collections.emptySet()));
         }catch(Exception e){throw new IllegalStateException("Music storage error",e);}
         readPlays();readMade();readDislikes();
+        try{readHouse(new JSONObject(others.getString("house","{}")));}catch(Exception damaged){android.util.Log.w("Home","The others’ playlists couldn’t be read");}
     }
     private void readPlays(){
         String saved=history.getString("list",null);
@@ -236,7 +292,7 @@ class Store {
         era++;
         files.removeIf(s->!s.online()&&!s.remote.isEmpty()&&!file(s).exists());
         for(Song s:files)s.remote="";
-        host=HomeRoute.NAME;tls=null;leaf=null;online=syncing=false;
+        host=HomeRoute.NAME;tls=null;leaf=null;online=syncing=false;keepHouse(null);
         prefs.edit().remove("auth").remove("iv").remove("homeCertificate").remove("homePort").remove("homeName")
             .remove("localHostOnly").remove("host").apply();
         save();
@@ -339,8 +395,13 @@ class Store {
         h.setRequestMethod("POST");h.setRequestProperty("Authorization","Basic "+Base64.encodeToString(auth,2));
         return h;
     }
-    String home(String path,JSONObject body,Song song)throws Exception{
+    /** The home answered, and said no */
+    static final class Refused extends IOException{Refused(int code){super("Home server returned "+code);}}
+    String home(String path,JSONObject body,Song song)throws Exception{return home(path,body,song,0);}
+    /** `patience`: how many milliseconds to wait at most, instead of what is usual for this question */
+    String home(String path,JSONObject body,Song song,int patience)throws Exception{
         HttpsURLConnection h=openHome(path);
+        if(patience>0){h.setConnectTimeout(Math.min(patience,2500));h.setReadTimeout(patience);}
         String endpoint=h.getURL().getHost();
         boolean watching=path.equals("jukebox")&&body!=null&&
                 ("follow".equals(body.optString("action"))||"status".equals(body.optString("action")));
@@ -361,7 +422,7 @@ class Store {
             try(InputStream in=new FileInputStream(file(song));OutputStream out=h.getOutputStream()){transfer(in,out,268435456);}
         } else if(body!=null)send(h,body);
         if(path.equals("cover")&&h.getResponseCode()==204)return "";
-        if(h.getResponseCode()!=200)throw new IOException("Home server returned "+h.getResponseCode());
+        if(h.getResponseCode()!=200)throw new Refused(h.getResponseCode());
         if(path.equals("cover")){
             File target=new File(ctx.getCacheDir(),song.key+".jpg");
             File tmp=File.createTempFile("cover",".tmp",ctx.getCacheDir());

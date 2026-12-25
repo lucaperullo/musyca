@@ -2,6 +2,7 @@
 #include "mse_caps.h"
 #include "mse_ffmpeg.h"
 #include "audio_fx.h"
+#include "sing.h"
 #include "vpresent.h"
 
 #include <limits.h>
@@ -138,7 +139,16 @@ struct MseHost {
     AudioFx *fx;
     int16_t *fx_pcm;
     size_t fx_pcm_n;
+    /* The singer, taken out where the ring is read. Before the stretch, when speed or key are not the song's own:
+       what belongs to the singer is known in the song's own time only. */
+    Sing *sing;
+    int16_t *voice;
+    size_t voice_n;
+    float sung;
+    float sung_early;
+    int stretched;
 #ifdef MSE_DAC
+    /* ring_cap bytes of sound, and behind them as many of the singer in it. */
     uint8_t *ring;
     int ring_cap;
     int ring_r;
@@ -233,6 +243,44 @@ static void host_stretch(MseHost *h, int16_t **pcm, int *frames, int ch, int rat
     nout = audio_fx_stretch(h->fx, *pcm, *frames, tmp, cap, ch);
     *pcm = tmp;
     *frames = nout;
+}
+
+static int host_song(void *user, double start, double seconds, int *rate, int16_t *out, int room)
+{
+    MseHost *h = (MseHost *)user;
+    VoiceWindow *window;
+    pthread_mutex_lock(&h->av_mu);
+    window = mse_sing_copy(h->av, start, start + seconds);
+    pthread_mutex_unlock(&h->av_mu);
+    return mse_sing_decode(window, start, rate, out, room);
+}
+
+/* dec_loop only. The singer in these frames for the ring, NULL when the ring needs none. */
+static const int16_t *host_voice(MseHost *h, int16_t *pcm, int frames, int ch, int rate, double pts)
+{
+    size_t n = (size_t)frames * (size_t)ch * sizeof(int16_t);
+    int plain;
+    if (!h->sing || frames <= 0 || ch < 1 || ch > 2 || rate <= 0)
+        return NULL;
+    if (h->voice_n < n) {
+        int16_t *p = (int16_t *)realloc(h->voice, n);
+        if (!p)
+            return NULL;
+        h->voice = p;
+        h->voice_n = n;
+    }
+    sing_ends(h->sing, h->yt_dur > 0 ? h->yt_dur : mse_av_duration(h->av));
+    sing_voice(h->sing, pts, rate, ch, pcm, h->voice, frames);
+    plain = audio_fx_plain(h->fx);
+    if (plain) {
+        h->stretched = 0;
+        return h->voice;
+    }
+    if (!h->stretched)
+        h->sung_early = 1 - sing_get();
+    h->stretched = 1;
+    sing_mix(&h->sung_early, pcm, h->voice, frames, ch, rate);
+    return NULL;
 }
 
 static double now_ns(void)
@@ -606,7 +654,16 @@ static int frame_bytes(MseHost *h)
     return h->ch > 0 ? h->ch * 2 : 4;
 }
 
-static void ring_write(MseHost *h, const uint8_t *p, int n)
+static void ring_part(MseHost *h, int at, const uint8_t *p, const uint8_t *voice, int n)
+{
+    memcpy(h->ring + at, p, (size_t)n);
+    if (voice)
+        memcpy(h->ring + h->ring_cap + at, voice, (size_t)n);
+    else
+        memset(h->ring + h->ring_cap + at, 0, (size_t)n);
+}
+
+static void ring_write(MseHost *h, const uint8_t *p, const uint8_t *voice, int n)
 {
     while (n > 0) {
         int space, chunk;
@@ -617,17 +674,26 @@ static void ring_write(MseHost *h, const uint8_t *p, int n)
         chunk = n < space ? n : space;
         if (h->ring_w + chunk > h->ring_cap) {
             int first = h->ring_cap - h->ring_w;
-            memcpy(h->ring + h->ring_w, p, (size_t)first);
-            memcpy(h->ring, p + first, (size_t)(chunk - first));
+            ring_part(h, h->ring_w, p, voice, first);
+            ring_part(h, 0, p + first, voice ? voice + first : NULL, chunk - first);
             h->ring_w = chunk - first;
         } else {
-            memcpy(h->ring + h->ring_w, p, (size_t)chunk);
+            ring_part(h, h->ring_w, p, voice, chunk);
             h->ring_w += chunk;
         }
         h->ring_n += chunk;
         p += chunk;
+        if (voice)
+            voice += chunk;
         n -= chunk;
     }
+}
+
+static void ring_take(MseHost *h, int at, uint8_t *p, int n)
+{
+    memcpy(p, h->ring + at, (size_t)n);
+    if (h->ch > 0 && h->rate > 0)
+        sing_mix(&h->sung, (int16_t *)p, (const int16_t *)(h->ring + h->ring_cap + at), n / frame_bytes(h), h->ch, h->rate);
 }
 
 static int ring_read(MseHost *h, uint8_t *p, int n, int color)
@@ -642,11 +708,11 @@ static int ring_read(MseHost *h, uint8_t *p, int n, int color)
             chunk = h->ring_n;
         if (h->ring_r + chunk > h->ring_cap) {
             int first = h->ring_cap - h->ring_r;
-            memcpy(p + got, h->ring + h->ring_r, (size_t)first);
-            memcpy(p + got + first, h->ring, (size_t)(chunk - first));
+            ring_take(h, h->ring_r, p + got, first);
+            ring_take(h, 0, p + got + first, chunk - first);
             h->ring_r = chunk - first;
         } else {
-            memcpy(p + got, h->ring + h->ring_r, (size_t)chunk);
+            ring_take(h, h->ring_r, p + got, chunk);
             h->ring_r += chunk;
         }
         h->ring_n -= chunk;
@@ -821,7 +887,7 @@ static int start_aq(MseHost *h, int rate, int ch)
         pthread_mutex_lock(&h->mu);
         return -1;
     }
-    ring = (uint8_t *)calloc(1, (size_t)cap);
+    ring = (uint8_t *)calloc(2, (size_t)cap);
     if (!ring) {
         AudioQueueDispose(aq, true);
         pthread_mutex_lock(&h->mu);
@@ -861,7 +927,7 @@ static int start_aq(MseHost *h, int rate, int ch)
 static int dac_setup(MseHost *h, int rate, int ch)
 {
     int cap = rate * ch * 2; /* 1s */
-    uint8_t *ring = (uint8_t *)calloc(1, (size_t)cap);
+    uint8_t *ring = (uint8_t *)calloc(2, (size_t)cap);
     if (!ring)
         return -1;
     free(h->ring);
@@ -1191,6 +1257,7 @@ static void *dec_loop(void *arg)
             int want;
             int dac = 0;
             int in_frames;
+            const int16_t *voice;
             unsigned gen;
             double lead = 0.35;
             double until;
@@ -1257,7 +1324,10 @@ static void *dec_loop(void *arg)
             if (mse_av_pull_audio(h->av, from, until, &pcm, &frames, &rate, &ch, &pts) <= 0 || !pcm)
                 break;
             in_frames = frames;
+            voice = host_voice(h, pcm, frames, ch, rate, pts);
             host_stretch(h, &pcm, &frames, ch, rate);
+            if (frames != in_frames)
+                voice = NULL;
             if (frames <= 0) {
                 pcm = NULL;
                 filled++;
@@ -1303,7 +1373,7 @@ static void *dec_loop(void *arg)
                         h->seek_base = pts;
                         h->pcm_anchor = 0;
                     }
-                    ring_write(h, (const uint8_t *)pcm, nbytes);
+                    ring_write(h, (const uint8_t *)pcm, (const uint8_t *)voice, nbytes);
                     if (rate > 0)
                         h->pulled_end = pts + (double)in_frames / rate;
                 }
@@ -1412,6 +1482,7 @@ MseHost *mse_host_create(void)
     pthread_cond_init(&h->idle_cv, NULL);
     h->av = mse_av_create();
     h->fx = audio_fx_create();
+    h->sing = sing_create(host_song, h);
     h->speed = 1.f;
     h->playing = 0;
     h->vpts = -1;
@@ -1419,6 +1490,7 @@ MseHost *mse_host_create(void)
     h->pulled_end = -1;
 #endif
     if (!h->av) {
+        sing_destroy(h->sing);
         free(h);
         return NULL;
     }
@@ -1514,10 +1586,13 @@ void mse_host_destroy(MseHost *h)
     pthread_cond_broadcast(&h->cv);
     pthread_cond_broadcast(&h->idle_cv);
     pthread_mutex_unlock(&h->mu);
+    sing_go(h->sing);
     if (h->started) {
         pthread_join(h->dec, NULL);
         pthread_join(h->vdec, NULL);
     }
+    sing_destroy(h->sing);
+    h->sing = NULL;
 #ifdef __APPLE__
     if (g_ios_host == h)
         g_ios_host = NULL;
@@ -1564,6 +1639,7 @@ void mse_host_destroy(MseHost *h)
 #endif
     audio_fx_destroy(h->fx);
     free(h->fx_pcm);
+    free(h->voice);
     pthread_mutex_destroy(&h->av_mu);
     pthread_mutex_destroy(&h->rest_mu);
     pthread_mutex_destroy(&h->mu);
@@ -1801,7 +1877,9 @@ static void seek_common(MseHost *h, double seconds)
     pthread_mutex_lock(&h->mu);
     h->gate = 1;
     pthread_cond_broadcast(&h->cv);
+    sing_go(h->sing);
     wait_idle(h);
+    sing_seek(h->sing);
     if (h->fx)
         audio_fx_reset(h->fx);
     h->hold = seconds;
@@ -1842,7 +1920,11 @@ void mse_host_reset(MseHost *h)
     h->playing = 0;
     h->gate = 1;
     pthread_cond_broadcast(&h->cv);
+    sing_go(h->sing);
     wait_idle(h);
+    pthread_mutex_unlock(&h->mu);
+    sing_song(h->sing, 0);
+    pthread_mutex_lock(&h->mu);
     if (h->fx)
         audio_fx_reset(h->fx);
     h->gate = 0;

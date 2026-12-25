@@ -10,6 +10,7 @@ struct LyricLine: View {
   let paused: Bool
   let clock: () -> Double
   @AppStorage(LyricSize.setting) private var size = LyricSize.medium
+  @Environment(\.lyricScale) private var scale
 
   private var lyric: Text {
     guard let first = words.first else { return Text("") }
@@ -45,7 +46,7 @@ struct LyricLine: View {
         line.opacity(0.36)
       }
     }
-    .font(.system(size: size.points, weight: .bold, design: .rounded))
+    .font(.system(size: size.points * scale, weight: .bold, design: .rounded))
     .foregroundStyle(.white)
     .multilineTextAlignment(.leading)
     .lineSpacing(3)

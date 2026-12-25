@@ -46,6 +46,7 @@ function keys(event: KeyboardEvent) {
     }
     if (typing || main || event.altKey || app.sheet) return null;
     if (event.code === "Space" && (event.target === document.body || !(event.target as HTMLElement).closest("button, [role=menu]"))) return () => app.toggle();
+    if (event.key === "Escape" && app.karaoke) return () => app.setKaraoke(false);
     if (event.key === "Escape" && app.expanded) return () => app.expand(false);
     if (event.key === "Escape" && app.peek) return () => app.showQueue(false);
     return null;

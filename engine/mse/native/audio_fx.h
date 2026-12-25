@@ -43,6 +43,8 @@ int audio_fx_wave(AudioFx *fx, float *out, int n, int delay_frames);
  * SoundTouch pair: rate = pitch, tempo = speed/pitch.
  * Cubic+FIR transpose; TDStretch with energy-normalized overlap seek.
  */
+/* Whether audio_fx_stretch hands on just what it gets. */
+int audio_fx_plain(AudioFx *fx);
 int audio_fx_stretch(AudioFx *fx, const int16_t *in, int in_frames, int16_t *out, int out_cap, int ch);
 
 #ifdef __cplusplus

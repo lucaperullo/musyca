@@ -7,6 +7,7 @@ struct HomeSettings: View {
   @ObservedObject var nearby: Nearby
   @FocusState private var typing: Bool
   @AppStorage("sharedNotices") private var shared = true
+  @AppStorage(PlaylistStore.sharesKey) private var shares = true
   @AppStorage("host") private var host = HomeAPI.defaultHost
   @AppStorage("pairedHomeName") private var homeName = Edition.home
   private var paired: Bool { Edition.knowsHome || nearby.paired }
@@ -80,7 +81,7 @@ struct HomeSettings: View {
       options: Output.allCases.map { ($0, $0 == .automatic ? "Automatic" : $0 == .home ? "Home" : "This \(SettingsPane.device)") },
       value: library.route
     ) { target in Task { await library.select(target) } }
-    SettingsNote("Automatic plays at home while the server is near, and here when it isn’t.")
+    SettingsNote("Automatic plays at home while the server is near, and here when it isn’t. After half an hour of silence here, new music goes home again.")
     if state?.multiroom == true {
       SettingsHeading("Listen together").padding(.top, 24)
       VStack(spacing: 0) {
@@ -95,6 +96,9 @@ struct HomeSettings: View {
     SettingsHeading("Connection").padding(.top, 24)
     VStack(spacing: 0) {
       SettingsChoice(label: "Tell me when someone adds a song", on: $shared)
+      SettingsRule()
+      SettingsChoice(label: "Show my playlists to everyone here", detail: "They can play them, not change them", on: $shares)
+        .onChange(of: shares) { Task { await library.playlists.sync() } }
       SettingsRule()
       SettingsLine(label: homeName, detail: online ? host : "Not in reach right now") {
         SettingsPill(trying ? "Connecting…" : "Reconnect", icon: "arrow.clockwise", action: connect).disabled(trying)

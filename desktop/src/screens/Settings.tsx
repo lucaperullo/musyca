@@ -145,9 +145,10 @@ function Home() {
     </section>
     <h3>Play on</h3>
     <Segments className="wide-switch" radius={20} value={route} onChange={(id) => app.select(id)} options={[{ id: "automatic", label: "Automatic" }, { id: "home", label: "Home" }, { id: "here", label: `This ${device}` }]} />
-    <p className="note">Automatic plays at home while the server is near, and here when it isn’t.</p>
+    <p className="note">Automatic plays at home while the server is near, and here when it isn’t. After half an hour of silence here, new music goes home again.</p>
     <section className="panel">
       <Toggle name="sharedNotices" label="Tell me when someone adds a song" />
+      <Toggle name="sharePlaylists" label="Show my playlists to everyone here" detail="They can play them, not change them" />
       <Line label={home.name} detail={home.host}><Button className="pill slim" onClick={() => app.open({ kind: "ask", back: { kind: "settings" }, title: `Forget ${home.name}? Its songs leave your library. Songs saved here stay.`, action: "Forget", run: () => void app.unpair() })}>Forget</Button></Line>
     </section>
   </>;

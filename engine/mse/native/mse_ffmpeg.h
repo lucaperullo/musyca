@@ -52,6 +52,11 @@ typedef struct {
     double last;
 } MseAvIngest;
 
+typedef struct VoiceWindow VoiceWindow;
+/* The song's sound between two times, for the thread that looks for the singer (sing.h). */
+VoiceWindow *mse_sing_copy(MseAv *a, double start, double end);
+int mse_sing_decode(VoiceWindow *window, double start, int *rate, int16_t *out, int room);
+
 MseAv *mse_av_create(void);
 void mse_av_destroy(MseAv *a);
 

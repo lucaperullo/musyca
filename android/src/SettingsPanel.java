@@ -271,7 +271,7 @@ final class SettingsPanel extends FrameLayout {
         heading("Play on",false);
         int[] routes={0,2,1};
         IntConsumer pick=choices(new String[]{"Automatic","Home","This phone"},a.player.route==0?0:a.player.route==2?1:2,i->{a.player.room.select(routes[i]);a.render(false);update();});
-        note("Automatic plays at home while the server is near, and here when it isn’t.");
+        note("Automatic plays at home while the server is near, and here when it isn’t. After half an hour of silence here, new music goes home again.");
 
         LinearLayout together=a.add(body,a.box(false),-1,-2);
         TextView head=a.add(together,a.text("Listen together",17,UI.WHITE,640),-1,-2,2,24,0,10);head.setAccessibilityHeading(true);
@@ -293,6 +293,7 @@ final class SettingsPanel extends FrameLayout {
         heading("Connection",false);
         LinearLayout server=panel(0);
         toggle(server,"Tell me when someone adds a song","","sharedNotices",null);rule(server);
+        toggle(server,"Show my playlists to everyone here","They can play them, not change them","sharePlaylists",()->a.sync(false));rule(server);
         TextView address=line(server,a.db.prefs.getString("homeName",Edition.HOME),"Not in reach right now",pill("Reconnect",R.drawable.ic_rotate_cw,()->connect("","")));
         if(a.db.paired()){
             rule(server);

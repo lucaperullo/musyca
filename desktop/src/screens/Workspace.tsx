@@ -3,6 +3,7 @@ import { app, useApp, type Tab } from "../app";
 import { Glass } from "../parts";
 import { Discover } from "./Discover";
 import { Favourites } from "./Favourites";
+import { Karaoke } from "./Karaoke";
 import { Library } from "./Library";
 import { NowPlaying, PlayerBar } from "./Player";
 import { Queue } from "./Queue";
@@ -16,11 +17,11 @@ const order = Object.keys(screens) as Tab[];
 /** The music in the middle, what comes next on the right, and the player underneath. Wide windows have
  * your playlists on the left. */
 export default function Workspace() {
-  const { tab, current, expanded, narrow, peek } = useApp(), Screen = screens[tab], [step, setStep] = useState({ tab, way: 0 });
+  const { tab, current, expanded, karaoke, narrow, peek } = useApp(), Screen = screens[tab], [step, setStep] = useState({ tab, way: 0 });
   // Each page comes in from the side its tab is on.
   if (step.tab !== tab) setStep({ tab, way: Math.sign(order.indexOf(tab) - order.indexOf(step.tab)) });
   return <>
-    <div className="workspace" inert={expanded}>
+    <div className="workspace" inert={expanded || karaoke}>
       <Side />
       <main className="content" style={{ "--way": step.way } as CSSProperties}><Screen key={tab} /></main>
       {narrow && <div className={"scrim" + (peek ? " on" : "")} onPointerDown={() => app.showQueue(false)} />}
@@ -28,6 +29,7 @@ export default function Workspace() {
       <PlayerBar />
     </div>
     <NowPlaying />
+    <Karaoke />
     <Sheets />
   </>;
 }

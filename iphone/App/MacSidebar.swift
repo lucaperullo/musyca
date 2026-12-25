@@ -58,6 +58,14 @@ struct MacSidebar: View {
             Text("Your playlists stay here. Drop a song on + to start one.").font(.caption).foregroundStyle(.secondary)
               .padding(.horizontal, 6)
           }
+          ForEach(store.members) { member in
+            heading("From \(member.name)").lineLimit(1).padding(EdgeInsets(top: 16, leading: 6, bottom: 6, trailing: 0))
+              .accessibilityAddTraits(.isHeader)
+            ForEach(member.all) { list in
+              SidebarRow(
+                list: list, detail: list.countText, marked: open == .shared(list.id), action: { go(.shared(list.id)) })
+            }
+          }
           if library.hasMixes {
             heading("Made for you").padding(EdgeInsets(top: 16, leading: 6, bottom: 6, trailing: 0))
               .accessibilityAddTraits(.isHeader)
@@ -75,7 +83,7 @@ struct MacSidebar: View {
   }
 
   private func heading(_ title: String) -> some View {
-    Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.62))
+    Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.74))
   }
 
   private func add(_ songs: [Track], to id: UUID) {
@@ -141,8 +149,8 @@ private struct SidebarRow: View {
       HStack(spacing: 10) {
         PlaylistCover(list: list, radius: 7).frame(width: 38, height: 38)
         VStack(alignment: .leading, spacing: 2) {
-          Text(list.name).font(.system(size: 13, weight: .medium))
-          Text(detail).font(.system(size: 11)).foregroundStyle(.secondary)
+          Text(list.name).font(.system(size: 14, weight: .semibold))
+          Text(detail).font(.system(size: 12)).foregroundStyle(.white.opacity(0.74))
         }.lineLimit(1)
         Spacer(minLength: 0)
       }.padding(5).contentShape(.rect)

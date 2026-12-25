@@ -4705,3 +4705,5 @@ int mse_av_buffered(MseAv *a, int audio, double *pairs, int max_pairs)
     av_unlock(a, audio);
     return n;
 }
+
+#include "sing_window.inc"

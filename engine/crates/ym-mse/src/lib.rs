@@ -38,6 +38,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, PoisonError, RwLock};
 
 unsafe extern "C" {
+    fn sing_model(path: *const c_char);
+    fn sing_set(level: f32, ready: c_int);
+    fn sing_state() -> c_int;
     fn mse_host_create() -> *mut c_void;
     fn mse_host_destroy(host: *mut c_void);
     fn mse_host_vtable() -> *const c_void;
@@ -66,6 +69,25 @@ unsafe extern "C" {
     fn vpresent_set_size(presenter: *mut c_void, width: c_int, height: c_int);
     fn vpresent_release(presenter: *mut c_void);
     fn vpresent_mode(presenter: *mut c_void) -> c_int;
+}
+
+/// Where the file is that tells the singer from the music. Without it every song keeps its singer.
+pub fn singer_model(path: &std::path::Path) {
+    if let Ok(path) = std::ffi::CString::new(path.to_string_lossy().as_bytes()) {
+        // SAFETY: the C side copies the path.
+        unsafe { sing_model(path.as_ptr()) }
+    }
+}
+/// How much of the singer is heard in everything this program plays, 0 to 1. `ready` looks for the voice
+/// before it is turned down, so that it goes at once.
+pub fn set_singer(level: f32, ready: bool) {
+    // SAFETY: plain values.
+    unsafe { sing_set(level, ready.into()) }
+}
+/// 0 not looking, 1 looking, 2 found, -1 not possible in this song
+pub fn singer_state() -> i32 {
+    // SAFETY: reads one number.
+    unsafe { sing_state() }
 }
 
 #[repr(C)]

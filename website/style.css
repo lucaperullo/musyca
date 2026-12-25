@@ -96,6 +96,8 @@ ol, ul { list-style: none; padding: 0; }
 .screen.ready iframe { opacity: 1; }
 .screen.ready > picture { opacity: 0; transition: opacity 0s .7s; }
 .screen img { width: 100%; height: 100%; }
+/* Phones and other narrow windows see the phone app, computers the one that runs in the page */
+.hand, .pocket { display: none; }
 .use { display: grid; place-items: center; }
 .use span { padding: .8rem 1.4rem; border-radius: 99px; background: #fff; color: var(--plum); font-weight: 600; box-shadow: 0 .8rem 2.4rem #0008; opacity: 0; transform: translateY(.5rem); transition: opacity .3s, transform .6s var(--out); }
 .use:hover span, .use:focus-visible span { opacity: 1; transform: none; }
@@ -187,19 +189,21 @@ footer { border-top: 1px solid var(--hair); margin: 0 var(--edge); padding: 1.75
   .systems-list .files { justify-content: flex-start; margin-top: .35rem; }
   .small-print, footer { grid-template-columns: minmax(0, 1fr); }
   /* The words lie above the app, one feature at a time */
-  .screen { --w: min(90vw, max(26rem, 62vw)); --h: min(calc(var(--screen) - 12.5rem), 60rem); border-radius: 26px; }
+  .screen { --h: min(calc(var(--screen) - 12.5rem), 54rem, 195vw); --w: calc(var(--h) * var(--shape, .4601)); border-radius: calc(var(--w) * .125); }
+  .screen.android { --shape: .45; border-radius: calc(var(--w) * .075); }
   .screen img { object-fit: cover; object-position: 50% 0; }
+  .hand { display: block; }
+  .hand img { position: absolute; inset: 0; opacity: 0; transition: opacity .5s; }
+  .hand img.now { opacity: 1; }
+  .screen iframe, .screen .use, .stage > .sound, .column .keys, .desk { display: none; }
+  .pocket { display: inline; }
   .column { left: 1.25rem; right: 1.25rem; top: 5rem; width: auto; max-width: 34rem; margin: 0 auto; transform: none; }
   .column h2 { display: none; }
   .column li { position: absolute; inset: 0 0 auto; padding: 0; text-align: center; opacity: 0; visibility: hidden; transition: opacity .4s, visibility .4s; }
   .column li.now { opacity: 1; visibility: visible; transition-delay: .15s; }
   .column h3 { font-size: 1.75rem; } .column h3 button { color: #fff; text-align: center; }
   .column li > div { grid-template-rows: 1fr; opacity: 1; visibility: inherit; transition: none; }
-  .keys { justify-content: center; }
   .glow i { --x: 50% !important; background: radial-gradient(90% 46% at 50% 62%, var(--c), transparent 100%); }
-  /* Where the bar was. When that comes back, this goes */
-  .sound { left: 50%; translate: -50%; top: 1.15rem; bottom: auto; white-space: nowrap; }
-  .live:not(.away) .sound { opacity: 0 !important; visibility: hidden !important; }
   .line-up { padding: 0 0 26%; width: calc(100% - 2.5rem); }
   .phone { width: 30%; } .phone.left { left: 12%; } .phone.right { right: 12%; }
 }

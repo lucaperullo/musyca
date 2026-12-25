@@ -13,6 +13,9 @@ const COMMON_C: &[&str] = &[
     "vpresent_cpu.c",
     "vpipe.c",
     "file_av.c",
+    "sing.c",
+    "sing_net.c",
+    "sing_file.c",
 ];
 const APPLE_C: &[&str] = &["mse_vt_blit.c", "vpresent_vt.c", "vpipe_hw_vt.c", "vt_overlay_none.c"];
 // libpulse-simple is dlopen'd by aq_pulse.c; only its headers are needed at build time.

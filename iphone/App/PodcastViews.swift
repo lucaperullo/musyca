@@ -26,7 +26,7 @@ struct EpisodeRow: View {
         }
         let start = list.firstIndex { $0.id == video.id } ?? 0
         Task {
-          await library.playFavourite(song, queue: list.dropFirst(start).map(Track.online))
+          await library.start(song, in: list.dropFirst(start).map(Track.online))
           expanded = library.current?.id == song.id
         }
       }
@@ -182,7 +182,7 @@ struct ShowView: View {
         if let first = videos.first {
           Button {
             Task {
-              await library.playFavourite(.online(first), queue: videos.map(Track.online))
+              await library.start(.online(first), in: videos.map(Track.online))
               expanded = library.current?.id == Track.online(first).id
             }
           } label: {

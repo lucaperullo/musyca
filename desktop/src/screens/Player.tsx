@@ -44,7 +44,7 @@ export function Rail({ asleep }: { asleep?: boolean }) {
 
 const Volume = () => { const { volume, shared, home, tv } = useApp(); return <div className="volume"><Icon name="quiet" size={17} /><Slider value={volume} label={tv ? `${tv.name} volume` : shared ? `${home!.name} volume` : "Volume"} onChange={(value, done) => app.setVolume(value, done)} /><Icon name="loud" size={19} /></div>; };
 
-function PlayButton({ size, glyph }: { size: number; glyph: number }) {
+export function PlayButton({ size, glyph }: { size: number; glyph: number }) {
   const { playing, buffering } = useApp();
   return (
     <Button className="play" style={{ width: size, height: size }} aria-label={playing ? "Pause" : "Play"} onClick={() => app.toggle()}>
@@ -52,7 +52,7 @@ function PlayButton({ size, glyph }: { size: number; glyph: number }) {
     </Button>
   );
 }
-const Skip = ({ by, size, className = "" }: { by: 1 | -1; size: number; className?: string }) => (
+export const Skip = ({ by, size, className = "" }: { by: 1 | -1; size: number; className?: string }) => (
   <Button className={"icon skip " + className} aria-label={by > 0 ? "Next" : "Previous"} title={by > 0 ? "Next" : "Previous"} onClick={() => void (by > 0 ? app.next() : app.previous())}><Icon name={by > 0 ? "skip" : "rewind"} size={size} /></Button>
 );
 
@@ -174,7 +174,7 @@ export function NowPlaying() {
   if (!current || (!expanded && !mounted)) return null;
   const close = () => app.expand(false), choose = (id: "queue" | "lyrics") => { panel = id; setSide(id); }, swap = (id: "queue" | "lyrics") => setSmall(small === id ? null : id);
   return (
-    <div className={"presentation" + (expanded && mounted ? " open" : "")} inert={!expanded}>
+    <div className={"presentation" + (expanded && mounted ? " open" : "")} inert={!expanded || app.karaoke}>
       <div ref={box} tabIndex={-1} className={"now-playing " + (wide ? "desk" : "phone") + (small ? " compact" : "") + (shared ? " shared" : "") + (app.playing ? "" : " paused")} role="dialog" aria-label="Now Playing">
         <Wash track={current} immersive />
         {wide ? <div className="desk-in">

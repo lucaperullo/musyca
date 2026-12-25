@@ -18,6 +18,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.5.0",
+          "buildVersion": "7",
+          "date": "2026-12-25",
+          "localizedDescription": "Turn the singer down and sing yourself: on its side, your phone becomes a karaoke screen. The music goes along when you choose another speaker, and in a home you see everyone’s playlists.",
+          "downloadURL": "https://github.com/lucaperullo/musyca/releases/download/v1.5.0/Musyca-iphone.ipa",
+          "size": 31018931,
+          "sha256": "36f43b2a5fc90de76a85d150025a3b11d1a3ac45fcd9be6979ce062c092c7daf",
+          "minOSVersion": "26.1"
+        },
+        {
           "version": "1.4.0",
           "buildVersion": "6",
           "date": "2026-12-24",
