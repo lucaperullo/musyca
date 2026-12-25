@@ -210,6 +210,7 @@ impl Own {
         let player = Arc::new(Mutex::new(player));
         let playing = player.clone();
         let watch = tokio::spawn(async move {
+            let mut told = -1.;
             loop {
                 tokio::time::sleep(Duration::from_millis(80)).await;
                 let (over, position) = {
@@ -217,9 +218,11 @@ impl Own {
                     player.step();
                     (player.ended(), player.position() * 1000.)
                 };
-                if out.send(json!({"token": token, "position": position, "duration": duration})).is_err() {
+                // Paused, there is nothing to tell.
+                if position != told && out.send(json!({"token": token, "position": position, "duration": duration})).is_err() {
                     return;
                 }
+                told = position;
                 if over {
                     let _ = out.send(json!({"token": token, "state": "ended", "playing": false}));
                     return;
